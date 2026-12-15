@@ -21,6 +21,8 @@ enum NativeWallpaper {
     static func hasStarted() -> Bool { started.wait(timeout: .now()) == .success }
     private static var checks = 0
     static var recoveryChecks: Int { lock.lock(); defer { lock.unlock() }; return checks }
+    static var pid: pid_t?
+    static func providerPID() throws -> pid_t? { pid }
     static func recoverPlayback(root: URL) throws { lock.lock(); checks += 1; lock.unlock() }
 
     static func apply(_ assignments: [String: NativeWallpaperStore.Assignment], targeting displays: [String], mirrored: Bool, root: URL, reloadUnchanged: Bool = true, clearingUnassigned: Bool = false) throws {}

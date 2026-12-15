@@ -22,7 +22,13 @@ import UniformTypeIdentifiers
     @Published var importing = false
     @Published var importNotice: String?
     private(set) var lastImportIDs: [String] = []
-    @Published var nativeSetupBusy = false
+    @Published var nativeSetupBusy = false {
+        didSet {
+            // Apply, Stop and refresh can replace the provider themselves.
+            if nativeSetupBusy { stopWatchingProvider() }
+            else if monitoringPlayback { watchProvider() }
+        }
+    }
     @Published var batteryPower = BatteryPower.current
     @Published var activity = "Choose a wallpaper to preview and set on your desktop."
     @Published var thumbnails: [String: NSImage] = [:]
@@ -34,7 +40,10 @@ import UniformTypeIdentifiers
     private var presenceRevision = 0
     private var saveBlocked = false
     private var catalogRevision = 0
-    private var launchRecoveryTask: Task<Void, Never>?
+    private var monitoringPlayback = false
+    private var providerLookup: Task<Void, Never>?
+    private(set) var providerExit: DispatchSourceProcess?
+    private var providerExits: [ContinuousClock.Instant] = []
     private var nativeRefreshTask: Task<Void, Never>?
     private var nativeRefreshDebouncing = false
     private var nativeRefreshRevision = 0
@@ -414,16 +423,40 @@ import UniformTypeIdentifiers
     private var nativeRoutingAvailable: Bool {
         systemPlaybackEnabled && NativeWallpaper.available && NativeWallpaper.catalogURL.resolvingSymlinksInPath() == disk.catalog.resolvingSymlinksInPath()
     }
-    func recoverNativeWallpaperOnLaunch(recheckAfter delay: Duration = .seconds(15)) {
+    func recoverNativeWallpaperOnLaunch() {
         guard !saveBlocked, nativeRoutingAvailable else { return }
+        monitoringPlayback = true
         recoverNativeWallpaper()
-        // Launch Services can replace the extension again after the first successful recovery.
-        launchRecoveryTask = Task { [weak self] in
+    }
+    private func stopWatchingProvider() {
+        providerLookup?.cancel()
+        providerExit?.cancel()
+        providerExit = nil
+    }
+    private func watchProvider() {
+        guard state.nativePlayback.isEmpty || state.nativePlayback.values.contains(true) else { return }
+        providerLookup = Task { [weak self] in
             do {
-                try await Task.sleep(for: delay)
-                while self?.nativeSetupBusy == true { try await Task.sleep(for: .milliseconds(100)) }
-            } catch { return }
-            self?.recoverNativeWallpaper()
+                let pid = try await Task.detached { try NativeWallpaper.providerPID() }.value
+                guard !Task.isCancelled, let self, let pid else { return }
+                let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+                source.setEventHandler { [weak self] in
+                    guard let self, self.providerExit?.handle == UInt(pid) else { return }
+                    self.stopWatchingProvider()
+                    let now = ContinuousClock.now
+                    self.providerExits.removeAll { $0.duration(to: now) >= .seconds(60) }
+                    guard self.providerExits.count < 3 else {
+                        self.error = "The wallpaper extension keeps exiting. Set your wallpaper again to retry."
+                        return
+                    }
+                    self.providerExits.append(now)
+                    self.recoverNativeWallpaper()
+                }
+                providerExit = source
+                source.activate()
+            } catch {
+                if !Task.isCancelled { self?.error = error.localizedDescription }
+            }
         }
     }
     private func recoverNativeWallpaper() {
@@ -498,6 +531,7 @@ import UniformTypeIdentifiers
             do {
                 let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
                 try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: displays, mirrored: mirrored, root: root, reloadUnchanged: reloadUnchanged, clearingUnassigned: clearingUnassigned) }.value
+                providerExits.removeAll()
                 if clearingUnassigned { state.nativeCleanupDisplays.subtract(displays) }
                 rememberNativeAssignments(assignments, displays: displays)
                 refreshBatteryPower()
@@ -598,7 +632,8 @@ import UniformTypeIdentifiers
         scheduleNativeRefresh()
     }
     @MainActor func finishNativeWork() async {
-        launchRecoveryTask?.cancel()
+        monitoringPlayback = false
+        stopWatchingProvider()
         while true {
             while nativeSetupBusy { try? await Task.sleep(for: .milliseconds(10)) }
             if nativeRefreshDebouncing {
@@ -1127,5 +1162,5 @@ import UniformTypeIdentifiers
             objectWillChange.send()
         } catch { self.error = "Login item: \(error.localizedDescription)" }
     }
-    isolated deinit { clearPresenceObserver(); tick?.invalidate(); if let o = screenObserver { NotificationCenter.default.removeObserver(o) } }
+    isolated deinit { stopWatchingProvider(); clearPresenceObserver(); tick?.invalidate(); if let o = screenObserver { NotificationCenter.default.removeObserver(o) } }
 }

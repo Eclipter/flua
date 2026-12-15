@@ -59,9 +59,8 @@ enum NativeWallpaper {
         guard let current = readBaseline(at: store) else {
             throw NativeWallpaperError("The macOS wallpaper store could not be read safely.")
         }
-        let executable = extensionURL.appendingPathComponent("Contents/MacOS/FluaWallpaperExtension")
         func needsRecovery(_ data: Data) throws -> Bool {
-            try NativeWallpaperStore.containsProvider(identifier, in: data) && !isExecutableRunning(executable)
+            try NativeWallpaperStore.containsProvider(identifier, in: data) && providerPID() == nil
         }
         guard try needsRecovery(current) else { return }
         if try !isRegistered() { try register() }
@@ -71,7 +70,11 @@ enum NativeWallpaper {
         })
     }
 
-    static func isExecutableRunning(_ executable: URL) throws -> Bool {
+    static func providerPID() throws -> pid_t? {
+        try executablePID(extensionURL.appendingPathComponent("Contents/MacOS/FluaWallpaperExtension"))
+    }
+
+    static func executablePID(_ executable: URL) throws -> pid_t? {
         let path = executable.resolvingSymlinksInPath()
         let scope = UInt32(PROC_UID_ONLY)
         let size = proc_listpids(scope, getuid(), nil, 0)
@@ -81,7 +84,7 @@ enum NativeWallpaper {
         let bytes = proc_listpids(scope, getuid(), &pids, size)
         guard bytes > 0 else { throw NativeWallpaperError("The running wallpaper provider could not be checked.") }
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        return pids.prefix(Int(bytes) / stride).contains { pid in
+        return pids.prefix(Int(bytes) / stride).first { pid in
             guard pid > 0 else { return false }
             let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
             guard length > 0 else { return false }
