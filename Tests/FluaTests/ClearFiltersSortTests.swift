@@ -275,7 +275,7 @@ actor ImportInspectionGate {
         precondition(savedStateBeforeApply.displays == originalSavedState.displays)
         precondition(savedStateBeforeApply.displayMode == originalSavedState.displayMode, "configuration edits reached disk before Set Wallpapers")
 
-        let displayIDs = library.screens.map(displayID)
+        let displayIDs = library.connectedDisplays.map(\.id)
         precondition(!displayIDs.isEmpty, "configuration apply regression requires a connected display")
         let blockedPlaylistRoot = root.appendingPathComponent("BlockedPlaylist", isDirectory: true)
         let blockedPlaylistDisk = try LibraryDisk(root: blockedPlaylistRoot)

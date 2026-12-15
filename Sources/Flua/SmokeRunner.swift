@@ -1778,13 +1778,19 @@ enum SmokeRunner {
             if let window = NSApp.windows.first(where: { $0.title == "Flua" }) {
                 results["discoverWindow"] = true
                 await captureAppearances(window, stem: "Flua-discover", directory: out)
-                if library.mirrorDisplays.count > 1 {
+                if let primary = library.connectedDisplays.first {
                     let mode = library.playbackMode
+                    let previousDisplay = library.display
+                    let mirrors = library.mirrorDisplays
+                    if mirrors.isEmpty { library.mirrorDisplays = [primary, ("test-tv", "TV (AirPlay)")] }
                     library.setPlaybackMode("perDisplay")
+                    library.display = library.mirrorDisplays.first { $0.id != primary.id }?.id ?? primary.id
                     await pause(0.3)
-                    captureView(window, to: out.appendingPathComponent("Flua-mirrored-displays.png"))
+                    await captureAppearances(window, stem: "Flua-mirrored-displays", directory: out)
                     results["mirroredDisplayNames"] = library.mirrorDisplays.allSatisfy { !$0.name.isEmpty }
-                        && library.targetAssignments.count == 1
+                        && library.selectedDisplayID != primary.id && library.targetAssignments.count == 1
+                    library.mirrorDisplays = mirrors
+                    library.display = previousDisplay
                     library.setPlaybackMode(mode)
                 }
                 results["instantInspectorResize"] = await verifyInstantInspectorResize(window)
@@ -1870,7 +1876,7 @@ enum SmokeRunner {
             }
             if results["nonPlaybackWindowsHidden"] as? Bool != true { failures.append("nonPlaybackWindowsHidden") }
             let required = [ "onlineCatalogContract", "onlinePreviewFrameLayout", "attributedPackageVariant", "libraryWindowChrome", "instantInspectorResize", "independentPlaylistTimers", "linkedPlaylistAdvancesOnce", "configurationDraftPreviewUsesLivePlaylist", "configurationDraftPreservesPlaylistProgress", "configurationDraftPreservesRemoval", "applySelectedSurfaceOnly", "applyLockScreenOnly", "surfaceControlsApplyHiddenMode", "configurePickerLinkedNormalizesToDesktop", "fileDrop", "fileDropUndo", "blockedImportRevealed", "importRevealsAdded", "editorCancel", "editorSave", "editorSaveFailureRetry", "editorSaveFailureWindowVisible", "editorPreservesNewerEdits", "editorRejectsInvalidDraft", "editorRejectsMissingWallpaper", "playlistFileImport", "importUndo", "playlistExistingAdd", "inspectorSceneInteraction", "inspectorVideoInteraction", "explicitSystemAccent", "systemAccentDefault", "accentSelection", "unknownAccentFallback", "systemAccentReset", "importFacts", "rotatedFacts", "missingFacts", "legacyBackfill", "staleEditPreservesFacts", "unknownColorBackfill", "unknownColorRoundTrip", "blockedDiscover", "tagFiltering", "combinedBrowsing", "clearFiltersPreservesBlockedTags", "clearFilters", "imageImport", "imageExportCancellation", "imageExportReplacement", "imageExportPreservesSource", "videoImport", "symlinkImportIsIndependent", "sameIDAnimatedPreviewReloadedAfterRepair", "sameIDStillPreviewReloadedAfterRepair", "videoReady", "videoPlaying", "videoLooped", "videoPaused", "videoResumed", "liveAdjustmentPreservesTime", "liveAdjustmentSpeed", "stillHeld", "stillIgnoresResume", "stillPreservesSource", "sceneStillMode", "desktopStill", "desktopStillSurvivesPause", "playlistPauseStatus", "playlistResumeStatus", "desktopStillPersisted", "desktopStillPreservesSource", "render_image", "render_aurora", "render_cosmos", "render_ocean", "render_ember", "render_ink", "render_dunes", "render_contour", "render_opal", "render_pelagic", "render_lanterns", "render_rain", "systemWallpaperPreserved", "libraryAssignmentValidated", "nativeDescriptorValidation", "nativeDescriptorValidationRejectsMissing", "nativeCatalogMismatchRejected", "backgroundLaunch", "videoPreviewWindowVisible", "inspectorPreviewOnScreen", "scenePreviewWindowVisible", "scenePreviewReshownWindowVisible", "playlistStart", "playlistNext", "libraryStop", "libraryRoundTrip", "discoverWindow", "windowSnapshot", "videoInformation", "trimmedPlayback", "trimmedExport", "thumbnailExport", "rejectInvalidTrim", "preserveSourceOnExport", "packageRoundTrip", "editorPersistence", "editorWindow", "silentExport", "desktopPlaylistPreservesLockScreen", "desktopStopPreservesLockScreen", "surfaceAssignmentsPersisted"]
-            for key in required + ["compactWindow", "downloadsCompactWindow"] where results[key] as? Bool != true { failures.append(key) }
+            for key in required + ["compactWindow", "downloadsCompactWindow", "mirroredDisplayCoverage", "mirroredDisplayNames"] where results[key] as? Bool != true { failures.append(key) }
             for (key, value) in results where key.hasPrefix("surfaceControls") && value as? Bool != true { failures.append(key) }
         } catch { failures.append(String(reflecting: error)) }
         results["failures"] = failures

@@ -50,6 +50,28 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         var restored = saved
         _ = restored.synchronizeMirrored(displayIDs: [mac])
         precondition(restored.displays[mac]?.desktop.wallpaperID == wallpaper.id)
+        let tv = displayID(library.screens[0])
+        library.setPlaybackMode("perDisplay")
+        library.display = mac
+        library.selection = "cosmos"
+        NativeWallpaper.release.signal()
+        library.applySelected()
+        await library.finishNativeWork()
+        precondition(NativeWallpaper.hasStarted())
+        let independent = try LibraryDisk(root: root).load()
+        precondition(independent.displayMode == "perDisplay")
+        precondition(independent.displays[mac]?.desktop.wallpaperID == "cosmos")
+        precondition(independent.displays[tv] == saved.displays[tv])
+        let targets = independent.nativeRestorationDisplays(connected: [mac, tv])
+        precondition(targets == [mac, tv])
+        let choices = try NativeWallpaperStore.assignments(from: independent, displays: targets, root: root, provider: NativeWallpaper.identifier)
+        guard let macChoice = choices[mac]?.desktop?["Configuration"] as? Data,
+              let tvChoice = choices[tv]?.desktop?["Configuration"] as? Data else {
+            preconditionFailure("Both physical displays need a desktop choice")
+        }
+        precondition(macChoice != tvChoice)
+        precondition(!library.restoreAssignments(preferredDisplay: tv))
+        print("PASS: separate physical display choices persist during macOS mirroring and survive a primary change")
         library.undoImport()
         precondition(library.lastImportIDs.isEmpty && library.state.item(imported[0]) == nil, "Undo did not resume after Apply")
         library.remove(wallpaper)

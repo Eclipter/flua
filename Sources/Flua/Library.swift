@@ -66,11 +66,10 @@ import UniformTypeIdentifiers
                 self.mirrorDisplays = onlineMirrorDisplays()
                 self.screens = NSScreen.screens
                 // “Optimize for” can change the effective screen without changing mirror membership.
-                let checkMirrors = resolvedDisplayMode(self.state.displayMode) == "mirrored"
-                    && (wasMirroring || !self.mirrorDisplays.isEmpty)
+                let checkMirrors = wasMirroring || !self.mirrorDisplays.isEmpty
                 let restore = self.state.nativeRestorationDisplays(connected: self.connectedIDs,
                     previouslyConnected: checkMirrors ? [] : previousDisplays)
-                if self.display != "all" && !self.screens.contains(where: { displayID($0) == self.display }) {
+                if self.display != "all" && !self.connectedIDs.contains(self.display) {
                     self.display = self.playbackMode == "perDisplay" ? self.screens.first.map(displayID) ?? "all" : "all"
                 }
                 let source = previousDisplays.first { self.state.nativePlayback[$0] == true }
@@ -151,17 +150,16 @@ import UniformTypeIdentifiers
         }
     }
     var playbackMode: String { resolvedDisplayMode(configuredState.displayMode) }
-    private var allDisplayIDs: [String] {
-        let visible = screens.map(displayID)
-        return visible + mirrorDisplays.map(\.id).filter { !visible.contains($0) }
+    var connectedDisplays: [(id: String, name: String)] {
+        let visible = screens.map { (id: displayID($0), name: $0.localizedName) }
+        return visible + mirrorDisplays.filter { mirror in !visible.contains { $0.id == mirror.id } }
     }
-    private var connectedIDs: [String] {
-        resolvedDisplayMode(state.displayMode) == "mirrored" ? allDisplayIDs : screens.map(displayID)
-    }
+    private var connectedIDs: [String] { connectedDisplays.map(\.id) }
+    var selectedDisplayID: String { display == "all" ? connectedIDs.first ?? "all" : display }
     private func targetIDs(mode: String) -> [String] {
-        if mode == "mirrored" { return allDisplayIDs }
-        let visible = screens.map(displayID)
-        return visible.filter { $0 == display || (display == "all" && $0 == visible.first) }
+        if mode == "mirrored" { return connectedIDs }
+        let selected = selectedDisplayID
+        return connectedIDs.filter { $0 == selected }
     }
     private var playbackTargets: [String] { targetIDs(mode: resolvedDisplayMode(state.displayMode)) }
     var hasActivePlaylist: Bool {
@@ -171,7 +169,7 @@ import UniformTypeIdentifiers
         }
     }
     func setPlaybackMode(_ mode: String) {
-        configurationDraft.changes.append(.displayMode(mode, displays: allDisplayIDs, preferredSource: display == "all" ? nil : display))
+        configurationDraft.changes.append(.displayMode(mode, displays: connectedIDs, preferredSource: display == "all" ? nil : display))
     }
     var targetAssignments: [DisplayAssignment] {
         targetIDs(mode: playbackMode).map { configuredState.displays[$0] ?? DisplayAssignment() }

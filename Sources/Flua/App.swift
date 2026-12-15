@@ -1382,37 +1382,6 @@ struct InspectorView: View {
         }
     }
 
-    private enum ConfigTarget: Hashable {
-        case display(String)
-        case lockScreen
-    }
-
-    private var visibleTargetChoices: [(String, ConfigTarget)] {
-        var choices: [(String, ConfigTarget)] = []
-        if library.playbackMode == "mirrored" {
-            choices.append(("Desktop", .display("all")))
-        } else {
-            for screen in library.screens {
-                let id = displayID(screen)
-                let mirrored = library.mirrorDisplays.contains { $0.id == id }
-                choices.append((mirrored ? "Mirrored Displays" : screen.localizedName, .display(id)))
-            }
-        }
-        if !library.surfacesLinked {
-            choices.append(("Lock Screen", .lockScreen))
-        }
-        return choices
-    }
-
-    private var configTarget: ConfigTarget {
-        let current: ConfigTarget
-        if library.surface == .lockScreen { current = .lockScreen }
-        else if library.playbackMode == "mirrored" { current = .display("all") }
-        else { current = .display(library.display) }
-        if visibleTargetChoices.contains(where: { $0.1 == current }) { return current }
-        return visibleTargetChoices.first.map { $0.1 } ?? .lockScreen
-    }
-
     private func settingsSection(_ w: Wallpaper) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Wallpaper settings").font(.headline).accessibilityAddTraits(.isHeader)
@@ -1423,20 +1392,38 @@ struct InspectorView: View {
             ))
             .font(.caption).tint(library.accentOverride)
 
-            if library.mirrorDisplays.count > 1 {
-                Label {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Mirrored by macOS").foregroundStyle(.secondary)
-                        ForEach(library.mirrorDisplays, id: \.id) { display in
-                            Text(display.name)
+            if library.playbackMode == "perDisplay" {
+                ForEach(library.connectedDisplays, id: \.id) { display in
+                    let selected = library.selectedDisplayID == display.id
+                    let saved = library.state.displays[display.id]?.selection(for: library.surface)
+                    Button {
+                        library.display = display.id
+                        if library.surfacesLinked { library.surface = .desktop }
+                    } label: {
+                        HStack {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected ? library.accent : Color.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(display.name)
+                                Text(library.state.item(saved?.wallpaperID)?.title ?? "Unassigned")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                } icon: {
-                    Image(systemName: "rectangle.on.rectangle")
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
                 }
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
+                if library.mirrorDisplays.count > 1 {
+                    Text("While macOS mirrors these displays, only the main display’s wallpaper is visible.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if library.mirrorDisplays.count > 1 {
+                Label(library.mirrorDisplays.map(\.name).formatted(.list(type: .and)), systemImage: "rectangle.on.rectangle")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Toggle("Mirror Desktop and Lock Screen", isOn: Binding(
@@ -1445,19 +1432,9 @@ struct InspectorView: View {
             ))
             .font(.caption).tint(library.accentOverride)
 
-            if library.playbackMode != "mirrored" || !library.surfacesLinked {
-                FluaSegmentedPicker(title: "Configure", selection: Binding(
-                    get: { configTarget },
-                    set: { target in
-                        switch target {
-                        case .display(let id):
-                            library.surface = .desktop
-                            if library.playbackMode == "perDisplay" { library.display = id }
-                        case .lockScreen:
-                            library.surface = .lockScreen
-                        }
-                    }
-                ), choices: visibleTargetChoices, showsLabel: false)
+            if !library.surfacesLinked {
+                FluaSegmentedPicker(title: "Configure", selection: $library.surface,
+                    choices: [("Desktop", .desktop), ("Lock Screen", .lockScreen)], showsLabel: false)
             }
 
             FluaSegmentedPicker(title: "Rendering mode", selection: Binding<WallpaperMode?>(get: { library.surfaceMode }, set: { if let mode = $0 { library.setSurfaceMode(mode) } }),
@@ -1504,7 +1481,7 @@ struct InspectorView: View {
                     .tint(library.accentOverride)
                 }
             }
-            Text("Applies the selected wallpaper to the configured display and surface. Mirrored displays and linked surfaces update together. Continues playing when Flua quits.")
+            Text("Applies the selected wallpaper to the configured display and surface. Enable Mirror all displays to update every display together. Continues playing when Flua quits.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
