@@ -11,6 +11,13 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         let library = try Library(root: root)
         library.tick?.invalidate()
         await library.finishCatalogWrites()
+        library.recoverNativeWallpaperOnLaunch(recheckAfter: .milliseconds(20))
+        let recoveryDeadline = Date().addingTimeInterval(2)
+        while NativeWallpaper.recoveryChecks < 2 && Date() < recoveryDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        precondition(NativeWallpaper.recoveryChecks == 2, "launch must recheck playback after a successful first check")
+        await library.finishNativeWork()
         var wallpaper = Wallpaper(id: "video", title: "Video", kind: "video", file: "fixture.mov")
         wallpaper.videoEdit = VideoEdit(start: 1, end: 5, thumbnail: 2)
         library.state.wallpapers.append(wallpaper)

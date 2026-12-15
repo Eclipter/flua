@@ -19,7 +19,9 @@ enum NativeWallpaper {
     static var item: ProviderCatalog.Item? { lock.lock(); defer { lock.unlock() }; return storedItem }
     static var completed: Bool { lock.lock(); defer { lock.unlock() }; return storedCompleted }
     static func hasStarted() -> Bool { started.wait(timeout: .now()) == .success }
-    static func recoverPlayback(root: URL) throws {}
+    private static var checks = 0
+    static var recoveryChecks: Int { lock.lock(); defer { lock.unlock() }; return checks }
+    static func recoverPlayback(root: URL) throws { lock.lock(); checks += 1; lock.unlock() }
 
     static func apply(_ assignments: [String: NativeWallpaperStore.Assignment], targeting displays: [String], mirrored: Bool, root: URL, reloadUnchanged: Bool = true, clearingUnassigned: Bool = false) throws {}
     static func stop(displays: [String], mirrored: Bool, root: URL) throws -> Bool { true }

@@ -34,6 +34,7 @@ import UniformTypeIdentifiers
     private var presenceRevision = 0
     private var saveBlocked = false
     private var catalogRevision = 0
+    private var launchRecoveryTask: Task<Void, Never>?
     private var nativeRefreshTask: Task<Void, Never>?
     private var nativeRefreshDebouncing = false
     private var nativeRefreshRevision = 0
@@ -413,7 +414,19 @@ import UniformTypeIdentifiers
     private var nativeRoutingAvailable: Bool {
         systemPlaybackEnabled && NativeWallpaper.available && NativeWallpaper.catalogURL.resolvingSymlinksInPath() == disk.catalog.resolvingSymlinksInPath()
     }
-    func recoverNativeWallpaperOnLaunch() {
+    func recoverNativeWallpaperOnLaunch(recheckAfter delay: Duration = .seconds(15)) {
+        guard !saveBlocked, nativeRoutingAvailable else { return }
+        recoverNativeWallpaper()
+        // Launch Services can replace the extension again after the first successful recovery.
+        launchRecoveryTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+                while self?.nativeSetupBusy == true { try await Task.sleep(for: .milliseconds(100)) }
+            } catch { return }
+            self?.recoverNativeWallpaper()
+        }
+    }
+    private func recoverNativeWallpaper() {
         guard !saveBlocked, nativeRoutingAvailable, !nativeSetupBusy else { return }
         let root = disk.root
         nativeSetupBusy = true
@@ -585,6 +598,7 @@ import UniformTypeIdentifiers
         scheduleNativeRefresh()
     }
     @MainActor func finishNativeWork() async {
+        launchRecoveryTask?.cancel()
         while true {
             while nativeSetupBusy { try? await Task.sleep(for: .milliseconds(10)) }
             if nativeRefreshDebouncing {
