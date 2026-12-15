@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import ColorSync
 import QuartzCore
 
 final class MediaSurface: NSView {
@@ -192,12 +193,23 @@ func displayID(_ screen: NSScreen) -> String {
 }
 
 // NSScreen can represent a whole macOS mirror set as one logical screen.
-func onlineMirrorIDs() -> [String] {
+func onlineMirrorDisplays() -> [(id: String, name: String)] {
     var count: UInt32 = 0
     guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
     guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
-    return ids.prefix(Int(count)).filter { CGDisplayIsInMirrorSet($0) != 0 }.map(displayUUID)
+    let screens = NSScreen.screens
+    return ids.prefix(Int(count)).filter { CGDisplayIsInMirrorSet($0) != 0 }.map { id in
+        let uuid = displayUUID(id)
+        if let screen = screens.first(where: { displayID($0) == uuid }) { return (uuid, screen.localizedName) }
+        if CGDisplayIsBuiltin(id) != 0 { return (uuid, "Built-in Display") }
+        if let device = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
+           let info = ColorSyncDeviceCopyDeviceInfo(kColorSyncDisplayDeviceClass.takeUnretainedValue(), device)?.takeRetainedValue() as? [String: Any],
+           let name = info[kColorSyncDeviceDescription.takeUnretainedValue() as String] as? String, !name.isEmpty {
+            return (uuid, name)
+        }
+        return (uuid, "External Display")
+    }
 }
 
 private func displayUUID(_ id: CGDirectDisplayID) -> String {

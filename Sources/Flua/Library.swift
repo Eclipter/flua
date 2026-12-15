@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
     @Published var surface: WallpaperSurface = .desktop
     @Published var display = "all"
     @Published var screens = NSScreen.screens
-    var mirrorIDs = onlineMirrorIDs()
+    var mirrorDisplays = onlineMirrorDisplays()
     @Published var error: String?
     @Published var importing = false
     @Published var importNotice: String?
@@ -62,12 +62,12 @@ import UniformTypeIdentifiers
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let previousDisplays = self.connectedIDs
-                let wasMirroring = !self.mirrorIDs.isEmpty
-                self.mirrorIDs = onlineMirrorIDs()
+                let wasMirroring = !self.mirrorDisplays.isEmpty
+                self.mirrorDisplays = onlineMirrorDisplays()
                 self.screens = NSScreen.screens
                 // “Optimize for” can change the effective screen without changing mirror membership.
                 let checkMirrors = resolvedDisplayMode(self.state.displayMode) == "mirrored"
-                    && (wasMirroring || !self.mirrorIDs.isEmpty)
+                    && (wasMirroring || !self.mirrorDisplays.isEmpty)
                 let restore = self.state.nativeRestorationDisplays(connected: self.connectedIDs,
                     previouslyConnected: checkMirrors ? [] : previousDisplays)
                 if self.display != "all" && !self.screens.contains(where: { displayID($0) == self.display }) {
@@ -153,7 +153,7 @@ import UniformTypeIdentifiers
     var playbackMode: String { resolvedDisplayMode(configuredState.displayMode) }
     private var allDisplayIDs: [String] {
         let visible = screens.map(displayID)
-        return visible + mirrorIDs.filter { !visible.contains($0) }
+        return visible + mirrorDisplays.map(\.id).filter { !visible.contains($0) }
     }
     private var connectedIDs: [String] {
         resolvedDisplayMode(state.displayMode) == "mirrored" ? allDisplayIDs : screens.map(displayID)

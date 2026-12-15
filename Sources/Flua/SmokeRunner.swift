@@ -1637,7 +1637,7 @@ enum SmokeRunner {
                 library.surface = .lockScreen
                 library.selection = "ember"
                 library.setSurfaceMode(.still)
-                results["mirroredDisplayCoverage"] = Set(onlineMirrorIDs()).isSubset(of: saved.keys)
+                results["mirroredDisplayCoverage"] = Set(onlineMirrorDisplays().map(\.id)).isSubset(of: saved.keys)
                     && saved.values.allSatisfy { $0.desktop.wallpaperID == "aurora" }
                 results["surfaceControlsDraftOnly"] = try library.state.displays == saved
                     && library.disk.load().displays == saved && library.surfaceMode == .still
@@ -1778,6 +1778,15 @@ enum SmokeRunner {
             if let window = NSApp.windows.first(where: { $0.title == "Flua" }) {
                 results["discoverWindow"] = true
                 await captureAppearances(window, stem: "Flua-discover", directory: out)
+                if library.mirrorDisplays.count > 1 {
+                    let mode = library.playbackMode
+                    library.setPlaybackMode("perDisplay")
+                    await pause(0.3)
+                    captureView(window, to: out.appendingPathComponent("Flua-mirrored-displays.png"))
+                    results["mirroredDisplayNames"] = library.mirrorDisplays.allSatisfy { !$0.name.isEmpty }
+                        && library.targetAssignments.count == 1
+                    library.setPlaybackMode(mode)
+                }
                 results["instantInspectorResize"] = await verifyInstantInspectorResize(window)
                 let originalFrame = window.frame
                 window.setFrame(NSRect(x: originalFrame.origin.x, y: originalFrame.origin.y, width: 720, height: 440), display: true, animate: false)

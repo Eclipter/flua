@@ -21,7 +21,7 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         let mac = "mirrored-mac"
         library.state.assign("ember", display: mac)
         library.state.assign("ocean", display: "offline")
-        library.mirrorIDs = [displayID(library.screens[0]), mac]
+        library.mirrorDisplays = [(displayID(library.screens[0]), "TV"), (mac, "Built-in Display")]
         precondition(library.targetAssignments.count == library.screens.count + 1)
         library.selection = wallpaper.id
         library.applySelected()

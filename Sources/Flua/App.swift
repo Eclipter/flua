@@ -1393,7 +1393,9 @@ struct InspectorView: View {
             choices.append(("Desktop", .display("all")))
         } else {
             for screen in library.screens {
-                choices.append((screen.localizedName, .display(displayID(screen))))
+                let id = displayID(screen)
+                let mirrored = library.mirrorDisplays.contains { $0.id == id }
+                choices.append((mirrored ? "Mirrored Displays" : screen.localizedName, .display(id)))
             }
         }
         if !library.surfacesLinked {
@@ -1420,6 +1422,22 @@ struct InspectorView: View {
                 set: { library.setPlaybackMode($0 ? "mirrored" : "perDisplay") }
             ))
             .font(.caption).tint(library.accentOverride)
+
+            if library.mirrorDisplays.count > 1 {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Mirrored by macOS").foregroundStyle(.secondary)
+                        ForEach(library.mirrorDisplays, id: \.id) { display in
+                            Text(display.name)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "rectangle.on.rectangle")
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+            }
 
             Toggle("Mirror Desktop and Lock Screen", isOn: Binding(
                 get: { library.surfacesLinked },
