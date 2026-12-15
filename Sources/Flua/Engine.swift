@@ -188,6 +188,19 @@ final class MediaSurface: NSView {
 
 func displayID(_ screen: NSScreen) -> String {
     let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    return displayUUID(id)
+}
+
+// NSScreen can represent a whole macOS mirror set as one logical screen.
+func onlineMirrorIDs() -> [String] {
+    var count: UInt32 = 0
+    guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).filter { CGDisplayIsInMirrorSet($0) != 0 }.map(displayUUID)
+}
+
+private func displayUUID(_ id: CGDirectDisplayID) -> String {
     if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
         return CFUUIDCreateString(nil, uuid) as String
     }

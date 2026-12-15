@@ -18,6 +18,11 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         precondition(imported.count == 1 && notice != nil, "Import fixture failed")
         let wallpaper = library.state.item("aurora")!
         precondition(!library.screens.isEmpty, "A display is required for this test")
+        let mac = "mirrored-mac"
+        library.state.assign("ember", display: mac)
+        library.state.assign("ocean", display: "offline")
+        library.mirrorIDs = [displayID(library.screens[0]), mac]
+        precondition(library.targetAssignments.count == library.screens.count + 1)
         library.selection = wallpaper.id
         library.applySelected()
         let deadline = Date().addingTimeInterval(10)
@@ -41,6 +46,10 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         }
         let saved = try LibraryDisk(root: root).load()
         precondition(saved.item(wallpaper.id) != nil && saved.nativePlayback == library.state.nativePlayback)
+        precondition(saved.nativePlayback[mac] == true && saved.displays["offline"]?.desktop.wallpaperID == "ocean")
+        var restored = saved
+        _ = restored.synchronizeMirrored(displayIDs: [mac])
+        precondition(restored.displays[mac]?.desktop.wallpaperID == wallpaper.id)
         library.undoImport()
         precondition(library.lastImportIDs.isEmpty && library.state.item(imported[0]) == nil, "Undo did not resume after Apply")
         library.remove(wallpaper)

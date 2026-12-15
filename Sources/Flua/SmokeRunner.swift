@@ -1576,6 +1576,7 @@ enum SmokeRunner {
                 let key = displayID(screen)
                 library.state.assign("ember", display: key, surface: .lockScreen)
                 library.state.setMode(.still, display: key, surface: .lockScreen)
+                library.restoreAssignments(preferredDisplay: key)
                 library.selection = video.id
                 library.applySelected()
                 await waitForNativePublication(library)
@@ -1617,7 +1618,7 @@ enum SmokeRunner {
                 results["independentPlaylistTimers"] = library.state.displays.values.allSatisfy {
                     $0.desktop.wallpaperID == "ocean" && $0.lockScreen?.wallpaperID == "ocean"
                 }
-                for id in library.screens.map(displayID) { library.state.setSurfacesLinked(true, display: id) }
+                for id in library.state.displays.keys { library.state.setSurfacesLinked(true, display: id) }
                 library.advancePlaylists(force: false)
                 await waitForNativePublication(library)
                 results["linkedPlaylistAdvancesOnce"] = library.state.displays.values.allSatisfy {
@@ -1636,6 +1637,8 @@ enum SmokeRunner {
                 library.surface = .lockScreen
                 library.selection = "ember"
                 library.setSurfaceMode(.still)
+                results["mirroredDisplayCoverage"] = Set(onlineMirrorIDs()).isSubset(of: saved.keys)
+                    && saved.values.allSatisfy { $0.desktop.wallpaperID == "aurora" }
                 results["surfaceControlsDraftOnly"] = try library.state.displays == saved
                     && library.disk.load().displays == saved && library.surfaceMode == .still
                 library.surface = .desktop

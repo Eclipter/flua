@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
     @Published var surface: WallpaperSurface = .desktop
     @Published var display = "all"
     @Published var screens = NSScreen.screens
+    var mirrorIDs = onlineMirrorIDs()
     @Published var error: String?
     @Published var importing = false
     @Published var importNotice: String?
@@ -60,15 +61,22 @@ import UniformTypeIdentifiers
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let previousDisplays = self.screens.map(displayID)
+                let previousDisplays = self.connectedIDs
+                let wasMirroring = !self.mirrorIDs.isEmpty
+                self.mirrorIDs = onlineMirrorIDs()
                 self.screens = NSScreen.screens
-                let reconnected = self.state.nativeRestorationDisplays(connected: self.screens.map(displayID), previouslyConnected: previousDisplays)
+                // “Optimize for” can change the effective screen without changing mirror membership.
+                let checkMirrors = resolvedDisplayMode(self.state.displayMode) == "mirrored"
+                    && (wasMirroring || !self.mirrorIDs.isEmpty)
+                let restore = self.state.nativeRestorationDisplays(connected: self.connectedIDs,
+                    previouslyConnected: checkMirrors ? [] : previousDisplays)
                 if self.display != "all" && !self.screens.contains(where: { displayID($0) == self.display }) {
                     self.display = self.playbackMode == "perDisplay" ? self.screens.first.map(displayID) ?? "all" : "all"
                 }
-                if self.restoreAssignments() { self.save() }
-                if !reconnected.isEmpty {
-                    Task { @MainActor [weak self] in self?.restoreNativeAssignments(displays: reconnected) }
+                let source = previousDisplays.first { self.state.nativePlayback[$0] == true }
+                if self.restoreAssignments(preferredDisplay: source) { self.save() }
+                if !restore.isEmpty {
+                    Task { @MainActor [weak self] in self?.restoreNativeAssignments(displays: restore) }
                 }
             }
         }
@@ -143,26 +151,30 @@ import UniformTypeIdentifiers
         }
     }
     var playbackMode: String { resolvedDisplayMode(configuredState.displayMode) }
-    var targets: [NSScreen] {
-        if playbackMode == "mirrored" { return screens }
-        return screens.filter { displayID($0) == display || (display == "all" && $0 == screens.first) }
+    private var allDisplayIDs: [String] {
+        let visible = screens.map(displayID)
+        return visible + mirrorIDs.filter { !visible.contains($0) }
     }
-    private var playbackTargets: [NSScreen] {
-        if resolvedDisplayMode(state.displayMode) == "mirrored" { return screens }
-        return screens.filter { displayID($0) == display || (display == "all" && $0 == screens.first) }
+    private var connectedIDs: [String] {
+        resolvedDisplayMode(state.displayMode) == "mirrored" ? allDisplayIDs : screens.map(displayID)
     }
+    private func targetIDs(mode: String) -> [String] {
+        if mode == "mirrored" { return allDisplayIDs }
+        let visible = screens.map(displayID)
+        return visible.filter { $0 == display || (display == "all" && $0 == visible.first) }
+    }
+    private var playbackTargets: [String] { targetIDs(mode: resolvedDisplayMode(state.displayMode)) }
     var hasActivePlaylist: Bool {
-        !nativeSetupBusy && playbackTargets.contains { screen in
-            let id = displayID(screen)
+        !nativeSetupBusy && playbackTargets.contains { id in
             return state.nativePlayback[id] != false
                 && state.playlist(state.displays[id]?.selection(for: surface)?.playlistID) != nil
         }
     }
     func setPlaybackMode(_ mode: String) {
-        configurationDraft.changes.append(.displayMode(mode, displays: screens.map(displayID), preferredSource: display == "all" ? nil : display))
+        configurationDraft.changes.append(.displayMode(mode, displays: allDisplayIDs, preferredSource: display == "all" ? nil : display))
     }
     var targetAssignments: [DisplayAssignment] {
-        targets.map { configuredState.displays[displayID($0)] ?? DisplayAssignment() }
+        targetIDs(mode: playbackMode).map { configuredState.displays[$0] ?? DisplayAssignment() }
     }
     var surfacesLinked: Bool { !targetAssignments.isEmpty && targetAssignments.allSatisfy(\.surfacesLinked) }
     var surfaceMode: WallpaperMode? {
@@ -180,10 +192,10 @@ import UniformTypeIdentifiers
         return summaries.allSatisfy { $0 == first } ? first : "Mixed assignments"
     }
     func setSurfaceMode(_ mode: WallpaperMode) {
-        configurationDraft.changes.append(.surfaceMode(mode, displays: targets.map(displayID), surface: surface))
+        configurationDraft.changes.append(.surfaceMode(mode, displays: targetIDs(mode: playbackMode), surface: surface))
     }
     func setSurfacesLinked(_ linked: Bool) {
-        configurationDraft.changes.append(.surfacesLinked(linked, displays: targets.map(displayID)))
+        configurationDraft.changes.append(.surfacesLinked(linked, displays: targetIDs(mode: playbackMode)))
         // Linked surfaces have no independent Lock Screen target.
         if linked && surface == .lockScreen { surface = .desktop }
     }
@@ -283,8 +295,9 @@ import UniformTypeIdentifiers
                 state.wallpapers[index].dimming = value.dimming
             }
         }
-        let ids = playbackTargets.map(displayID)
-        for id in ids { state.assign(w.id, display: id, surface: surface) }
+        let ids = playbackTargets
+        let now = Date()
+        for id in ids { state.assign(w.id, display: id, surface: surface, now: now) }
         guard save() else { state = previousState; return }
         configurationDraft = ConfigurationDraft()
         wallpaperDrafts.removeAll()
@@ -295,7 +308,7 @@ import UniformTypeIdentifiers
         guard let p = state.playlist(id) else { error = "This playlist is unavailable."; return }
         guard let w = state.playableItems(in: p).first else { error = "This playlist has no playable wallpapers. Unblock a wallpaper or add another one."; return }
         let now = Date()
-        let ids = playbackTargets.map(displayID)
+        let ids = playbackTargets
         let previousState = state
         for id in ids { state.assign(w.id, display: id, surface: surface, playlistID: p.id, now: now) }
         guard save() else { state = previousState; return }
@@ -305,17 +318,17 @@ import UniformTypeIdentifiers
     @discardableResult func restoreAssignments(preferredDisplay: String? = nil) -> Bool {
         let previousDisplays = state.displays
         if resolvedDisplayMode(state.displayMode) == "mirrored" {
-            _ = state.synchronizeMirrored(displayIDs: screens.map(displayID), preferredSource: preferredDisplay)
+            _ = state.synchronizeMirrored(displayIDs: connectedIDs, preferredSource: preferredDisplay)
         }
         return state.displays != previousDisplays
     }
     @MainActor func advancePlaylists(force: Bool, backwards: Bool = false, allDisplays: Bool = false) {
         guard !nativeSetupBusy, force || automaticPlaylistPlaybackEnabled, !state.paused || force else { return }
         let now = Date()
-        let displayIDs = screens.map(displayID)
+        let displayIDs = connectedIDs
         let manual = force
         let targets = manual
-            ? (allDisplays ? displayIDs : playbackTargets.map(displayID))
+            ? (allDisplays ? displayIDs : playbackTargets)
             : displayIDs
         let surfaces = manual ? [surface] : WallpaperSurface.allCases
         for key in targets {
@@ -350,7 +363,8 @@ import UniformTypeIdentifiers
                 return
             }
         }
-        let ids = playbackTargets.map(displayID)
+        let ids = playbackTargets
+        let now = Date()
         pendingNativeAssignmentDisplays.subtract(ids)
         if nativeRoutingAvailable {
             let mirrored = resolvedDisplayMode(state.displayMode) == "mirrored"
@@ -366,7 +380,7 @@ import UniformTypeIdentifiers
                             if state.nativePlayback[id] != nil {
                                 state.nativePlayback[id] = false
                                 stoppedNativeDisplays.insert(id)
-                            } else { state.stop(display: id) }
+                            } else { state.stop(display: id, now: now) }
                         }
                     }
                     if nativeStopped {
@@ -382,12 +396,11 @@ import UniformTypeIdentifiers
             }
             return
         }
-        for screen in playbackTargets {
-            let id = displayID(screen)
+        for id in ids {
             if state.nativePlayback[id] != nil {
                 state.nativePlayback[id] = false
                 stoppedNativeDisplays.insert(id)
-            } else { state.stop(display: id) }
+            } else { state.stop(display: id, now: now) }
         }
         activity = "Wallpaper stopped. Your system wallpaper is visible."
         save()
@@ -411,7 +424,7 @@ import UniformTypeIdentifiers
     }
     @MainActor private func restoreNativeAssignments(displays: [String]? = nil) {
         guard !saveBlocked, nativeRoutingAvailable else { return }
-        let ids = state.nativeRestorationDisplays(connected: screens.map(displayID)).filter { displays?.contains($0) ?? true }
+        let ids = state.nativeRestorationDisplays(connected: connectedIDs).filter { displays?.contains($0) ?? true }
         guard !ids.isEmpty else { return }
         if nativeSetupBusy {
             Task { @MainActor [weak self] in
@@ -430,8 +443,8 @@ import UniformTypeIdentifiers
         }
     }
     @MainActor func applySavedNativeAssignments() {
-        let connected = screens.map(displayID)
-        let displays = state.nativeApplicationDisplays(targeted: playbackTargets.map(displayID), connected: connected)
+        let connected = connectedIDs
+        let displays = state.nativeApplicationDisplays(targeted: playbackTargets, connected: connected)
         applySavedNativeAssignments(displays: displays)
     }
     @MainActor private func applySavedNativeAssignments(displays: [String], reloadUnchanged: Bool = true, surface: WallpaperSurface? = nil, clearingUnassigned: Bool = false) {
@@ -466,7 +479,7 @@ import UniformTypeIdentifiers
                 return
             }
             pendingNativeAssignmentDisplays.subtract(displays)
-            let mirrored = resolvedDisplayMode(state.displayMode) == "mirrored" && Set(displays) == Set(screens.map(displayID))
+            let mirrored = resolvedDisplayMode(state.displayMode) == "mirrored" && Set(displays) == Set(connectedIDs)
             let root = disk.root
             do {
                 let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
@@ -564,7 +577,7 @@ import UniformTypeIdentifiers
     }
     private func scheduleNativeAssignmentRefresh(for displays: [String]) {
         guard nativeRoutingAvailable, !displays.isEmpty else { return }
-        let connected = screens.map(displayID)
+        let connected = connectedIDs
         let refreshDisplays = state.nativeAssignmentRefreshDisplays(changed: displays, connected: connected, mirrored: resolvedDisplayMode(state.displayMode) == "mirrored")
         guard !refreshDisplays.isEmpty else { return }
         pendingNativeAssignmentDisplays.formUnion(refreshDisplays)
@@ -602,7 +615,7 @@ import UniformTypeIdentifiers
             if self.nativeSetupBusy { self.scheduleNativeRefresh(); return }
             let queuedDisplays = self.pendingNativeAssignmentDisplays
             self.pendingNativeAssignmentDisplays.removeAll()
-            let connected = self.screens.map(displayID).filter { queuedDisplays.contains($0) }
+            let connected = self.connectedIDs.filter { queuedDisplays.contains($0) }
             let displays = self.state.nativeRestorationDisplays(connected: connected)
             let ids = self.pendingNativeEdits
             self.pendingNativeEdits.subtract(ids)
@@ -617,7 +630,7 @@ import UniformTypeIdentifiers
             do {
                 if !displays.isEmpty {
                     let assignments = try self.savedNativeAssignments(for: displays)
-                    let mirrored = resolvedDisplayMode(self.state.displayMode) == "mirrored" && Set(displays) == Set(self.screens.map(displayID))
+                    let mirrored = resolvedDisplayMode(self.state.displayMode) == "mirrored" && Set(displays) == Set(self.connectedIDs)
                     let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
                     try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: displays, mirrored: mirrored, root: root, clearingUnassigned: true) }.value
                     self.state.nativeCleanupDisplays.subtract(displays)

@@ -580,8 +580,8 @@ struct LibraryState: Codable {
         }
     }
     mutating func synchronizeMirrored(displayIDs: [String], surface: WallpaperSurface = .desktop, preferredSource: String? = nil) -> Wallpaper? {
-        let preferred = preferredSource.flatMap { displayIDs.contains($0) ? $0 : nil }
-        let candidates = (preferred.map { [$0] } ?? []) + displayIDs
+        // The previous primary can leave the mirror set before the remaining screens are restored.
+        let candidates = (preferredSource.map { [$0] } ?? []) + displayIDs
         guard let source = candidates.first(where: {
             guard let assignment = displays[$0] else { return false }
             return item(assignment.desktop.wallpaperID) != nil || item(assignment.lockScreen?.wallpaperID) != nil

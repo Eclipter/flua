@@ -533,6 +533,13 @@ import Foundation
         state.playlists[0].shuffle = nil
         state.shuffle = false
         state.displays["display-A"] = DisplayAssignment(desktop: SurfaceAssignment(wallpaperID: "aurora", playlistID: "ambient"))
+        var tvPrimary = state
+        tvPrimary.assign("ocean", display: "TV")
+        for remaining in [["display-A", "TV"], ["TV", "display-A"], ["display-A"]] {
+            var restored = tvPrimary
+            _ = restored.synchronizeMirrored(displayIDs: remaining, preferredSource: "TV")
+            precondition(restored.displays["display-A"] == tvPrimary.displays["TV"])
+        }
         let mirroredAssignment = DisplayAssignment(desktop: SurfaceAssignment(wallpaperID: "ocean", playlistID: "ambient", index: 1,
                                                    changedAt: Date(timeIntervalSince1970: 2_000), history: ["aurora"]))
         state.displays["display-B"] = mirroredAssignment
