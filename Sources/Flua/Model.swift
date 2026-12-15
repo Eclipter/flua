@@ -4,10 +4,6 @@ func resolvedDisplayMode(_ mode: String?) -> String {
     mode ?? "perDisplay"
 }
 
-func initialDisplaySelection(mode: String?, displayIDs: [String]) -> String {
-    resolvedDisplayMode(mode) == "perDisplay" ? displayIDs.first ?? "all" : "all"
-}
-
 struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
     var id: String = UUID().uuidString
     var title: String

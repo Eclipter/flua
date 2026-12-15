@@ -129,7 +129,7 @@ enum SmokeRunner {
             let auditTitle = playlistWindow.title
             playlistLibrary.tick?.invalidate()
             playlistLibrary.state.displayMode = "perDisplay"
-            playlistLibrary.display = key
+            playlistLibrary.selectedDisplayIDs = [key]
             playlistLibrary.state.shuffle = false
             playlistLibrary.state.assign("ember", display: key)
             let desktop = playlistLibrary.state.displays[key]?.desktop
@@ -1671,7 +1671,7 @@ enum SmokeRunner {
             if let screen = draftValidation.screens.first {
                 let key = displayID(screen)
                 draftValidation.state.displayMode = "perDisplay"
-                draftValidation.display = key
+                draftValidation.selectedDisplayIDs = [key]
                 draftValidation.updatePlaylist("ambient", shuffle: false)
                 draftValidation.startPlaylist("ambient")
                 await waitForNativePublication(draftValidation)
@@ -1780,17 +1780,22 @@ enum SmokeRunner {
                 await captureAppearances(window, stem: "Flua-discover", directory: out)
                 if let primary = library.connectedDisplays.first {
                     let mode = library.playbackMode
-                    let previousDisplay = library.display
+                    let previousDisplays = library.selectedDisplayIDs
                     let mirrors = library.mirrorDisplays
-                    if mirrors.isEmpty { library.mirrorDisplays = [primary, ("test-tv", "TV (AirPlay)")] }
+                    if mirrors.isEmpty {
+                        library.mirrorDisplays = [primary, ("test-monitor", "External Display"), ("test-tv", "TV (AirPlay)")]
+                    }
                     library.setPlaybackMode("perDisplay")
-                    library.display = library.mirrorDisplays.first { $0.id != primary.id }?.id ?? primary.id
+                    library.selectedDisplayIDs = [primary.id]
+                    if let other = library.mirrorDisplays.last(where: { $0.id != primary.id }) {
+                        library.toggleDisplay(other.id)
+                    }
                     await pause(0.3)
                     await captureAppearances(window, stem: "Flua-mirrored-displays", directory: out)
                     results["mirroredDisplayNames"] = library.mirrorDisplays.allSatisfy { !$0.name.isEmpty }
-                        && library.selectedDisplayID != primary.id && library.targetAssignments.count == 1
+                        && library.selectedDisplayIDs.contains(primary.id) && library.targetAssignments.count == 2
                     library.mirrorDisplays = mirrors
-                    library.display = previousDisplay
+                    library.selectedDisplayIDs = previousDisplays
                     library.setPlaybackMode(mode)
                 }
                 results["instantInspectorResize"] = await verifyInstantInspectorResize(window)

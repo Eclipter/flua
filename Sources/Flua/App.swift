@@ -621,7 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Button(library.state.paused ? "Resume playlists" : "Pause playlists") { library.togglePlaylistPause() }.keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Previous on every display") { library.advancePlaylists(force: true, backwards: true, allDisplays: true) }.keyboardShortcut(.leftArrow, modifiers: [.command])
                 Button("Next on every display") { library.advancePlaylists(force: true, allDisplays: true) }.keyboardShortcut(.rightArrow, modifiers: [.command])
-                Button("Stop wallpapers") { library.stop() }
+                Button("Stop wallpapers") { library.stop() }.disabled(!library.hasTargets)
             }
         }
         MenuBarExtra(isInserted: Binding(get: { library.state.showsMenuBar }, set: { library.setShowsMenuBar($0) })) {
@@ -641,7 +641,7 @@ struct TrayView: View {
         Divider()
         Button(library.state.paused ? "Resume playlists" : "Pause playlists") { library.togglePlaylistPause() }
         Button("Next on every display") { library.advancePlaylists(force: true, allDisplays: true) }
-        Button("Stop wallpapers") { library.stop() }
+        Button("Stop wallpapers") { library.stop() }.disabled(!library.hasTargets)
         Divider()
         Button("Settings…") {
             library.navigate(to: "settings")
@@ -945,6 +945,7 @@ struct LibraryView: View {
                 if library.section.hasPrefix("playlist:") {
                     let id = String(library.section.dropFirst(9))
                     Button { library.startPlaylist(id) } label: { Label("Set Playlist", systemImage: "desktopcomputer") }
+                        .disabled(!library.hasTargets)
                         .fluaProminentButton().tint(library.accentOverride)
                 }
                 if library.section.hasPrefix("playlist:") {
@@ -1135,6 +1136,7 @@ struct LibraryView: View {
                     .disabled(!library.hasActivePlaylist)
                 Button { library.stop() } label: { Image(systemName: "stop.fill") }
                     .accessibilityLabel("Stop on selected displays").help("Stop on selected displays").fluaGlassButton()
+                    .disabled(!library.hasTargets)
             }
         }
         .padding(.horizontal, 16)
@@ -1394,14 +1396,13 @@ struct InspectorView: View {
 
             if library.playbackMode == "perDisplay" {
                 ForEach(library.connectedDisplays, id: \.id) { display in
-                    let selected = library.selectedDisplayID == display.id
+                    let selected = library.selectedDisplayIDs.contains(display.id)
                     let saved = library.state.displays[display.id]?.selection(for: library.surface)
                     Button {
-                        library.display = display.id
-                        if library.surfacesLinked { library.surface = .desktop }
+                        library.toggleDisplay(display.id)
                     } label: {
                         HStack {
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            Image(systemName: selected ? "checkmark.square.fill" : "square")
                                 .foregroundStyle(selected ? library.accent : Color.secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(display.name)
@@ -1415,7 +1416,9 @@ struct InspectorView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? [.isSelected] : [])
                 }
-                if library.mirrorDisplays.count > 1 {
+                if !library.hasTargets {
+                    Text("Select at least one display.").font(.caption)
+                } else if library.mirrorDisplays.count > 1 {
                     Text("While macOS mirrors these displays, only the main display’s wallpaper is visible.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1431,6 +1434,7 @@ struct InspectorView: View {
                 set: { library.setSurfacesLinked($0) }
             ))
             .font(.caption).tint(library.accentOverride)
+            .disabled(!library.hasTargets)
 
             if !library.surfacesLinked {
                 FluaSegmentedPicker(title: "Configure", selection: $library.surface,
@@ -1439,6 +1443,7 @@ struct InspectorView: View {
 
             FluaSegmentedPicker(title: "Rendering mode", selection: Binding<WallpaperMode?>(get: { library.surfaceMode }, set: { if let mode = $0 { library.setSurfaceMode(mode) } }),
                 choices: (library.surfaceMode == nil ? [("Mixed", nil)] : []) + [("Animated", .animated), ("Still", .still)])
+                .disabled(!library.hasTargets)
 
             if w.file != nil {
                 Toggle("Fit entire image", isOn: binding(\.fit, w)).font(.caption).tint(library.accentOverride)
@@ -1470,7 +1475,7 @@ struct InspectorView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                     }
-                    .disabled(library.nativeSetupBusy)
+                    .disabled(library.nativeSetupBusy || !library.hasTargets)
                     .accessibilityLabel("Set Wallpapers")
                     .fluaProminentButton()
                     .background {
@@ -1481,7 +1486,7 @@ struct InspectorView: View {
                     .tint(library.accentOverride)
                 }
             }
-            Text("Applies the selected wallpaper to the configured display and surface. Enable Mirror all displays to update every display together. Continues playing when Flua quits.")
+            Text("Applies the selected wallpaper to the chosen displays and surface. Enable Mirror all displays to update every display together. Continues playing when Flua quits.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

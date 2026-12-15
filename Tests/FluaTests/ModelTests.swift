@@ -512,8 +512,6 @@ import Foundation
         }
         print("PASS: low power and low battery preferences persist independently and preserve legacy behavior")
         precondition(resolvedDisplayMode(nil) == "perDisplay")
-        precondition(initialDisplaySelection(mode: "perDisplay", displayIDs: ["display-A"]) == "display-A")
-        precondition(initialDisplaySelection(mode: nil, displayIDs: ["display-A"]) == "display-A")
         var legacyState = state
         legacyState.displayMode = nil
         let restoredLegacyState = try JSONDecoder().decode(LibraryState.self, from: JSONEncoder().encode(legacyState))

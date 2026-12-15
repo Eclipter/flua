@@ -52,7 +52,7 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         precondition(restored.displays[mac]?.desktop.wallpaperID == wallpaper.id)
         let tv = displayID(library.screens[0])
         library.setPlaybackMode("perDisplay")
-        library.display = mac
+        library.selectedDisplayIDs = [mac]
         library.selection = "cosmos"
         NativeWallpaper.release.signal()
         library.applySelected()
@@ -72,6 +72,25 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         precondition(macChoice != tvChoice)
         precondition(!library.restoreAssignments(preferredDisplay: tv))
         print("PASS: separate physical display choices persist during macOS mirroring and survive a primary change")
+        library.mirrorDisplays.append(("third", "Third display"))
+        library.toggleDisplay("third")
+        library.setSurfaceMode(.still)
+        library.selection = "ember"
+        NativeWallpaper.release.signal()
+        library.applySelected()
+        await library.finishNativeWork()
+        let subset = try LibraryDisk(root: root).load()
+        precondition(subset.displays[tv] == independent.displays[tv])
+        for id in [mac, "third"] {
+            precondition(subset.displays[id]?.desktop.wallpaperID == "ember")
+            precondition(subset.displays[id]?.desktop.mode == .still && subset.nativePlayback[id] == true)
+            library.toggleDisplay(id)
+        }
+        precondition(!library.hasTargets)
+        library.selection = "ocean"
+        library.applySelected()
+        precondition(!library.nativeSetupBusy && library.state.displays == subset.displays)
+        print("PASS: a noncontiguous display selection preserves other choices and empty selection does nothing")
         library.undoImport()
         precondition(library.lastImportIDs.isEmpty && library.state.item(imported[0]) == nil, "Undo did not resume after Apply")
         library.remove(wallpaper)

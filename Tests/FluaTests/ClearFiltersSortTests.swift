@@ -286,7 +286,7 @@ actor ImportInspectionGate {
         try blockedPlaylistDisk.save(blockedPlaylistState)
         let blockedPlaylistLibrary = try Library(root: blockedPlaylistRoot, systemPlaybackEnabled: false)
         blockedPlaylistLibrary.tick?.invalidate()
-        blockedPlaylistLibrary.display = displayIDs[0]
+        blockedPlaylistLibrary.selectedDisplayIDs = [displayIDs[0]]
         blockedPlaylistLibrary.blockTags("nature")
         let savedSlowMornings = blockedPlaylistLibrary.state.playlists[0]
         blockedPlaylistLibrary.startPlaylist("ambient")
@@ -358,7 +358,7 @@ actor ImportInspectionGate {
         let surfaceLibrary = try Library(root: surfaceRoot, systemPlaybackEnabled: false)
         surfaceLibrary.tick?.invalidate()
         surfaceLibrary.state.displayMode = "perDisplay"
-        surfaceLibrary.display = displayIDs[0]
+        surfaceLibrary.selectedDisplayIDs = [displayIDs[0]]
         surfaceLibrary.state.shuffle = false
         surfaceLibrary.state.playlists[0].interval = 0
         surfaceLibrary.state.assign("ember", display: displayIDs[0])
@@ -420,7 +420,7 @@ actor ImportInspectionGate {
         precondition(launched.state.displays[displayIDs[0]]?.desktop.wallpaperID == "aurora", "explicit playback did not resume automatic advancement")
         print("PASS: opening a library preserves overdue playlists until explicit playback resumes advancement")
         let selectedID = library.selected!.id
-        library.display = displayIDs[0]
+        library.selectedDisplayIDs = [displayIDs[0]]
         library.applySelected()
         await waitForNativePublication(library)
         precondition(library.state.item(selectedID)?.fit == true)
@@ -467,23 +467,23 @@ actor ImportInspectionGate {
             precondition(library.state.displays[id]?.desktop.wallpaperID == "cosmos")
         }
         library.setPlaybackMode("perDisplay")
-        library.display = displayIDs[0]
+        library.selectedDisplayIDs = [displayIDs[0]]
         library.surface = .desktop
         library.applySelected()
         await waitForNativePublication(library)
         let beforeMissingTarget = library.state.displays
-        library.display = "not-connected"
+        library.selectedDisplayIDs = ["not-connected"]
         library.applySelected()
         await waitForNativePublication(library)
         precondition(library.state.displays == beforeMissingTarget, "Per Display Apply fell back to a connected display")
-        library.display = displayIDs[0]
+        library.selectedDisplayIDs = [displayIDs[0]]
 
         let firstDisplay = displayIDs[0]
         let otherDisplay = displayIDs.dropFirst().first ?? firstDisplay
         library.state.playlists.append(Playlist(id: "target-probe", name: "Target probe", items: ["ember", "cosmos"]))
         library.save()
         library.updatePlaylist("ambient", shuffle: false)
-        library.display = firstDisplay
+        library.selectedDisplayIDs = [firstDisplay]
         library.startPlaylist("ambient")
         await waitForNativePublication(library)
         precondition(library.state.displays[firstDisplay]?.desktop.wallpaperID == "aurora")
@@ -497,7 +497,7 @@ actor ImportInspectionGate {
         if otherDisplay != firstDisplay {
             precondition(library.state.displays[otherDisplay]?.desktop.wallpaperID == "cosmos")
         }
-        library.display = otherDisplay
+        library.selectedDisplayIDs = [otherDisplay]
         library.startPlaylist("target-probe")
         await waitForNativePublication(library)
         precondition(library.state.displayMode == "perDisplay")
@@ -513,7 +513,7 @@ actor ImportInspectionGate {
 
         library.applySelected()
         await waitForNativePublication(library)
-        library.display = otherDisplay
+        library.selectedDisplayIDs = [otherDisplay]
         library.setPlaybackMode("perDisplay")
         library.startPlaylist("target-probe")
         await waitForNativePublication(library)
@@ -527,7 +527,7 @@ actor ImportInspectionGate {
         library.applySelected()
         await waitForNativePublication(library)
         library.setPlaybackMode("perDisplay")
-        library.display = firstDisplay
+        library.selectedDisplayIDs = [firstDisplay]
         library.applySelected()
         await waitForNativePublication(library)
         library.state.shuffle = false
