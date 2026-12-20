@@ -2,6 +2,8 @@
 
 Requires macOS 27+, Apple Silicon and Apple Swift command-line tools (`xcode-select --install`). The wallpaper extension needs a macOS 27 SDK/runtime. There are no external Swift package dependencies. Every app bundle embeds the pinned Sparkle updater downloaded by the build script.
 
+Flua stores the wallpaper library locally. Discover connects to publisher collections for browsing and downloads. Sparkle checks GitHub for updates by default. Users can turn off automatic checks in Settings → Updates.
+
 ```sh
 make build          # Flua.app with the wallpaper extension, ad-hoc signature
 make lint           # Swift whitespace policy, no source rewriting

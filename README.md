@@ -27,8 +27,9 @@
 | Wallpaper audio | ❌ |
 | Wallpaper playlists | ✅ |
 | Low Power Mode, low-battery and unplugged pauses with in-app setup and status | ✅ |
-| Curate your own local wallpaper library | ✅ |
-| Online wallpaper downloads | Search and browse 6 live publisher collections |
+| Wallpaper library | Stored on your Mac |
+| Online wallpaper discovery | Browse six live publisher collections and download available clips |
+| Automatic update checks | On by default. Turn off in Settings → Updates |
 
 ## • Installation •
 

@@ -2,7 +2,7 @@
 
 ## Project boundaries
 
-- Flua is a local-only SwiftUI/AppKit application for Apple Silicon Macs running macOS 27 or later.
+- Flua is a SwiftUI/AppKit application for Apple Silicon Macs running macOS 27 or later. It stores the wallpaper library locally. Discover connects to wallpaper publishers for browsing and downloads. Sparkle checks GitHub for updates by default. Users can turn off automatic checks in Settings → Updates.
 - Keep the main app in `Sources/Flua/` free of third-party runtime dependencies unless the task explicitly requires one.
 - `Sources/WallpaperExtension/` is the wallpaper provider. It uses private macOS APIs and macOS 27 SDK. `make build` embeds it in `Flua.app`. Flua relies exclusively on macOS native wallpaper playback.
 - Do not add network services, telemetry, accounts, or cloud storage unless explicitly requested.
