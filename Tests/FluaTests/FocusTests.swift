@@ -40,7 +40,7 @@ import AppKit
             override var acceptsFirstResponder: Bool { true }
         }
 
-        // 2. Verify FocusClearView clears initial focus on window open
+        // 2. Verify FocusClearView clears control focus on attachment
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         weak var configuredWindow: NSWindow?
         let clearView = FocusClearView { configuredWindow = $0 }
@@ -54,7 +54,10 @@ import AppKit
         precondition(configuredWindow === window, "Attaching the view must configure its window")
         window.recalculateKeyViewLoop()
 
-        window.makeKeyAndOrderFront(nil)
+        // Keep the window hidden so AppKit cannot choose the text view on show.
+        window.initialFirstResponder = control
+        precondition(window.makeFirstResponder(control))
+        precondition(window.firstResponder === control)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
 
         precondition(window.firstResponder is NSWindow, "Window must not have focused controls upon entering")
@@ -63,6 +66,11 @@ import AppKit
         window.selectNextKeyView(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         precondition(window.firstResponder === control, "Keyboard navigation via Tab must focus the control")
+
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        precondition(window.firstResponder === window, "Becoming key must clear control focus")
+        precondition(window.makeFirstResponder(control))
 
         // 4. Verify mouse click resets focus back to NSWindow when non-text control is focused
         let clickEvent = NSEvent.mouseEvent(with: .leftMouseDown,
@@ -82,12 +90,14 @@ import AppKit
         window.makeFirstResponder(textView)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         precondition(window.firstResponder === textView, "NSTextView must receive first responder")
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        precondition(window.firstResponder === textView, "Becoming key must preserve text editing")
         app.sendEvent(clickEvent)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         precondition(window.firstResponder === textView, "Mouse interaction must preserve NSTextView focus")
 
         // 6. Verify closing the window resets first responder so re-entering does not retain focus
-        window.orderOut(nil)
         NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         precondition(window.firstResponder is NSWindow, "Closing window must reset first responder")

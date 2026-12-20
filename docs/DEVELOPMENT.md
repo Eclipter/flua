@@ -112,6 +112,8 @@ For release tooling changes, run `python3 Tests/Scripts/ReleaseTests.py` (also i
 
 Keep media and account information out of the repository. Test model/import changes with `make test`, and playback/UI/export changes with `make smoke`. Run `make wallpaper-test` when changing the provider protocol. Update [feature status](FEATURES.md) when support changes. Validation results belong in fresh generated output.
 
+The focus test keeps its AppKit window hidden. It sets the first responder explicitly and posts window notifications to check that controls lose focus while text editing continues.
+
 The GitHub **Apple Silicon validation** workflow runs `make test`, `make build` and `make wallpaper-test` on pushes and pull requests. It uses the standard GitHub-hosted `xcode-27` runner with arm64, macOS 27 and a macOS 27 SDK. Keep pull-request checks on GitHub-hosted runners so untrusted code stays off developer and release machines. [Runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 `make wallpaper-test` also verifies the boxed download-status reply over XPC. It does not register or select a wallpaper. Real-host playback and file-access checks use disposable containing apps, following the [provider verification and restoration procedure](../Sources/WallpaperExtension/README.md#playback-scoped-files-and-restoration). Keep their source copies, fixtures, local settings snapshots and logs outside Git.
