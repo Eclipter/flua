@@ -30,10 +30,6 @@
 | Curate your own local wallpaper library | ✅ |
 | Online wallpaper downloads | Search and browse 6 live publisher collections |
 
-## • >1 physical displays •
-
-Not tested. It would be nice to receive your feedback and bug reports.
-
 ## • Installation •
 
 Run in Terminal to install the latest release:
