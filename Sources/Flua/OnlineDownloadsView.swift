@@ -405,14 +405,13 @@ private final class OnlineVideoPreviewState: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var previewTimeoutTask: Task<Void, Never>?
-    private var previewDirectoryURL: URL?
+    private var previewArtifact: OnlineRangePreviewArtifact?
     private var stopped = false
     private var previewItem: OnlineWallpaper?
 
     func play(item wallpaper: OnlineWallpaper) async {
         guard !stopped else { return }
         previewItem = wallpaper
-        var stagedPreview: OnlineRangePreviewArtifact?
         do {
             let url: URL
             switch wallpaper.downloadRoute {
@@ -439,15 +438,11 @@ private final class OnlineVideoPreviewState: ObservableObject {
                 let artifact = try await OnlineRangePreviewBuilder.build(
                     sourceURL: url, allowedHosts: wallpaper.downloadRoute.allowedRedirectHosts,
                     maximumBytes: maximumBytes, maximumDuration: duration)
-                stagedPreview = artifact
-                try Task.checkCancellation()
-                guard !stopped else {
-                    try? FileManager.default.removeItem(at: artifact.directoryURL)
-                    stagedPreview = nil
+                guard !Task.isCancelled, !stopped else {
+                    await artifact.remove()
                     return
                 }
-                previewDirectoryURL = artifact.directoryURL
-                stagedPreview = nil
+                previewArtifact = artifact
                 playerItem = AVPlayerItem(url: artifact.videoURL)
                 playerItem.forwardPlaybackEndTime = CMTime(seconds: duration, preferredTimescale: 600)
                 maximumDuration = duration
@@ -498,17 +493,16 @@ private final class OnlineVideoPreviewState: ObservableObject {
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     guard let self, !self.stopped, !self.canReplay,
                           self.isLoading || self.isBuffering else { return }
-                    self.errorMessage(OnlineWallpaperError.previewUnavailable)
                     self.player?.pause()
                     self.player?.replaceCurrentItem(with: nil)
+                    self.errorMessage(OnlineWallpaperError.previewUnavailable)
                 }
             }
             if !waitsForReadyToPlay { player.play() }
         } catch is CancellationError {
-            if let stagedPreview { try? FileManager.default.removeItem(at: stagedPreview.directoryURL) }
             return
         } catch {
-            if let stagedPreview { try? FileManager.default.removeItem(at: stagedPreview.directoryURL) }
+            guard !stopped, !Task.isCancelled else { return }
             errorMessage(error)
         }
     }
@@ -531,14 +525,13 @@ private final class OnlineVideoPreviewState: ObservableObject {
         endObserver = nil
         previewTimeoutTask?.cancel()
         previewTimeoutTask = nil
-        if let previewDirectoryURL { try? FileManager.default.removeItem(at: previewDirectoryURL) }
-        previewDirectoryURL = nil
+        discardPreviewArtifact()
         previewItem = nil
     }
 
     func replay() {
         guard canReplay, let previewItem else { return }
-        if previewDirectoryURL != nil, let player {
+        if previewArtifact != nil, let player {
             canReplay = false
             isLoading = false
             isBuffering = false
@@ -587,9 +580,14 @@ private final class OnlineVideoPreviewState: ObservableObject {
     }
 
     private func errorMessage(_ error: Error) {
-        if let previewDirectoryURL { try? FileManager.default.removeItem(at: previewDirectoryURL) }
-        previewDirectoryURL = nil
+        discardPreviewArtifact()
         isLoading = false
         self.error = error.localizedDescription
+    }
+
+    private func discardPreviewArtifact() {
+        guard let previewArtifact else { return }
+        self.previewArtifact = nil
+        Task { await previewArtifact.remove() }
     }
 }

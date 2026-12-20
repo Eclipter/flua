@@ -1,4 +1,80 @@
+import AVFoundation
 import Foundation
+
+private final class PreviewRangeProtocol: URLProtocol {
+    private static let video = try! Data(contentsOf: URL(fileURLWithPath:
+        "Sources/Flua/Resources/OnlinePreviews/isorepublic-sky-before-dawn-preview.mp4"))
+    static let stalled = DispatchSemaphore(value: 0)
+    static let stopped = DispatchSemaphore(value: 0)
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "preview.example" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { fatalError("Missing preview URL") }
+        if url.path == "/stall.mp4" {
+            Self.stalled.signal()
+            return
+        }
+        let range = request.value(forHTTPHeaderField: "Range")!
+        let endpoints = range.dropFirst("bytes=".count).split(separator: "-").compactMap { Int($0) }
+        precondition(endpoints.count == 2)
+        let start = endpoints[0], end = endpoints[1]
+        let isOverBudget = url.path == "/over-budget.mp4"
+        if isOverBudget { precondition(start == 0 && end == 1, "The preview requested bytes beyond its budget") }
+        let length = isOverBudget ? 12_000_001 : Self.video.count
+        let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
+            "Content-Range": "bytes \(start)-\(end)/\(length)", "Content-Length": "\(end - start + 1)"
+        ])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.video[start...end])
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {
+        if request.url?.path == "/stall.mp4" { Self.stopped.signal() }
+    }
+}
+
+private final class PreviewFileManager: FileManager, @unchecked Sendable {
+    enum PausedOperation { case create, remove }
+
+    let started = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    private let root: URL
+    private let pausedOperation: PausedOperation?
+
+    init(root: URL, pausedOperation: PausedOperation? = nil) {
+        self.root = root
+        self.pausedOperation = pausedOperation
+    }
+
+    override var temporaryDirectory: URL { root }
+
+    override func createDirectory(at url: URL, withIntermediateDirectories: Bool,
+                                  attributes: [FileAttributeKey: Any]? = nil) throws {
+        check(.create)
+        try super.createDirectory(at: url, withIntermediateDirectories: withIntermediateDirectories, attributes: attributes)
+    }
+
+    override func createFile(atPath path: String, contents: Data?, attributes: [FileAttributeKey: Any]? = nil) -> Bool {
+        precondition(!Thread.isMainThread, "The preview opened its input file on the main thread")
+        return super.createFile(atPath: path, contents: contents, attributes: attributes)
+    }
+
+    override func removeItem(at url: URL) throws {
+        check(.remove)
+        try super.removeItem(at: url)
+    }
+
+    private func check(_ operation: PausedOperation) {
+        precondition(!Thread.isMainThread, "Preview directory I/O blocked the main thread")
+        if pausedOperation == operation {
+            started.signal()
+            precondition(resume.wait(timeout: .now() + 10) == .success, "Main actor could not respond during preview I/O")
+        }
+    }
+}
 
 private enum StubURLMode {
     case success
@@ -115,6 +191,7 @@ enum OnlineWallpaperItems {
         precondition(uncoveredPreviewSpans == expectedUncoveredPreviewSpans)
         do { _ = try OnlinePreviewByteSpan(start: 2, endExclusive: 2); fatalError("Accepted an empty byte span") }
         catch OnlineWallpaperError.previewUnavailable { }
+        try await verifyRangePreview()
         let item = OnlineWallpaperItems.all[0]
         try item.validate()
         let cuteItem = OnlineWallpaperItems.all[1]
@@ -318,5 +395,73 @@ enum OnlineWallpaperItems {
         } catch OnlineWallpaperError.sourcePageTooLarge { }
         StubURLProtocol.contentLength = nil
         print("PASS: catalog URL safety, download success, HTTP errors, redirect rejection, and cancellation")
+    }
+
+    @MainActor
+    private static func verifyRangePreview() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("FluaPreviewTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PreviewRangeProtocol.self]
+        func build(_ path: String, fileManager: FileManager, maximumBytes: Int64 = 12_000_000) async throws -> OnlineRangePreviewArtifact {
+            try await OnlineRangePreviewBuilder.build(sourceURL: URL(string: "https://preview.example/\(path)")!,
+                allowedHosts: ["preview.example"], maximumBytes: maximumBytes, maximumDuration: 2,
+                fileManager: fileManager, configuration: configuration)
+        }
+        func takeSignal(_ semaphore: DispatchSemaphore) -> Bool {
+            semaphore.wait(timeout: .now()) == .success
+        }
+        func wait(for semaphore: DispatchSemaphore) async throws {
+            for _ in 0..<500 {
+                if takeSignal(semaphore) { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            fatalError("Preview I/O or range request did not reach the expected checkpoint")
+        }
+        func verifyCleanWorkspace() throws {
+            let remaining = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            precondition(remaining.isEmpty, "Preview left temporary files behind")
+        }
+        func expectCancellation(_ task: Task<OnlineRangePreviewArtifact, Error>) async throws {
+            do { _ = try await task.value; fatalError("A cancelled preview completed") }
+            catch is CancellationError { }
+            try verifyCleanWorkspace()
+        }
+
+        let slowCreate = PreviewFileManager(root: root, pausedOperation: .create)
+        let creating = Task { try await build("fixture.mp4", fileManager: slowCreate) }
+        try await wait(for: slowCreate.started)
+        creating.cancel()
+        slowCreate.resume.signal()
+        try await expectCancellation(creating)
+
+        let files = PreviewFileManager(root: root)
+        let stalled = Task { try await build("stall.mp4", fileManager: files) }
+        try await wait(for: PreviewRangeProtocol.stalled)
+        stalled.cancel()
+        try await expectCancellation(stalled)
+        try await wait(for: PreviewRangeProtocol.stopped)
+
+        do {
+            _ = try await build("over-budget.mp4", fileManager: files, maximumBytes: 1_024 * 1_024)
+            fatalError("A preview exceeded its byte budget")
+        } catch OnlineWallpaperError.previewUnavailable { }
+        try verifyCleanWorkspace()
+
+        let artifact = try await build("fixture.mp4", fileManager: files)
+        let asset = AVURLAsset(url: artifact.videoURL)
+        let duration = try await asset.load(.duration)
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        // AVFoundation can round the exported duration by up to one video frame.
+        precondition((1.95...2.05).contains(duration.seconds) && audio.isEmpty)
+        let slowRemove = PreviewFileManager(root: root, pausedOperation: .remove)
+        let removing = Task { await artifact.remove(using: slowRemove) }
+        try await wait(for: slowRemove.started)
+        precondition(FileManager.default.fileExists(atPath: artifact.videoURL.path))
+        slowRemove.resume.signal()
+        await removing.value
+        try verifyCleanWorkspace()
+        print("PASS: bounded preview creation and cleanup keep the main actor responsive, preserve byte limits and clean up after cancellation")
     }
 }
