@@ -618,6 +618,7 @@ import UniformTypeIdentifiers
         var updated = value
         updated.mediaFacts = state.wallpapers[i].mediaFacts
         updated.dateAdded = state.wallpapers[i].dateAdded
+        updated.originalCatalogItemID = state.wallpapers[i].originalCatalogItemID
         if updated.sourceAttribution == nil { updated.sourceAttribution = state.wallpapers[i].sourceAttribution }
         if updated.metadata == nil { updated.metadata = state.wallpapers[i].metadata }
         if updated.metadata?.color == nil { updated.metadata?.color = state.wallpapers[i].metadata?.color }
@@ -845,15 +846,20 @@ import UniformTypeIdentifiers
         }
         if !urls.isEmpty { importMedia(urls) }
     }
+    func hasCatalogDownload(_ itemID: String) -> Bool {
+        state.wallpapers.contains { wallpaper in
+            guard wallpaper.originalCatalogItemID == itemID, let file = disk.url(for: wallpaper) else { return false }
+            return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
+    }
+
     @discardableResult
     func importMedia(_ urls: [URL], playlistID: String? = nil,
-                     sourceAttribution: WallpaperSourceAttribution? = nil, titleOverride: String? = nil,
+                     catalogDownload: WallpaperSourceAttribution? = nil, titleOverride: String? = nil,
                      completion: (([String], String?) -> Void)? = nil) -> Task<Void, Never>? {
         guard !saveBlocked else { error = LibraryError.invalidLibrary.localizedDescription; completion?([], error); return nil }
-        if let sourceAttribution,
-           let existing = state.wallpapers.first(where: { $0.sourceAttribution?.catalogItemID == sourceAttribution.catalogItemID }),
-           let file = disk.url(for: existing),
-           (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+        let originalCatalogItemID = catalogDownload?.catalogItemID
+        if let originalCatalogItemID, hasCatalogDownload(originalCatalogItemID) {
             completion?([], "This wallpaper is already in your library.")
             return nil
         }
@@ -867,7 +873,6 @@ import UniformTypeIdentifiers
             var newIDs = Set<String>()
             var pendingWallpapers: [Wallpaper] = []
             var pendingRepairs: [String: Wallpaper] = [:]
-            var packageRepairIDs = Set<String>()
             var createdFiles: [URL] = []
             var reservedCatalogIDs = Set<String>()
             defer {
@@ -879,19 +884,20 @@ import UniformTypeIdentifiers
                 do {
                     let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                     let isPackage = isDirectory || ["zip", "json", "bdpkg"].contains(url.pathExtension.lowercased())
+                    guard !isPackage || catalogDownload == nil else { throw LibraryError.unreadableMedia(url.lastPathComponent) }
                     let package: ScenePackageContents?
                     if isPackage {
                         package = try await Task.detached(priority: .userInitiated) { try ScenePackage.inspect(url) }.value
                     } else { package = nil }
                     defer { package?.cleanup() }
                     guard !Task.isCancelled else { break }
-                    let attribution = sourceAttribution ?? package?.sourceAttribution
-                    if let attribution {
-                        guard self.pendingCatalogImports.insert(attribution.catalogItemID).inserted else {
+                    let attribution = catalogDownload ?? package?.sourceAttribution
+                    if let originalCatalogItemID {
+                        guard self.pendingCatalogImports.insert(originalCatalogItemID).inserted else {
                             failures.append("\(url.lastPathComponent): This wallpaper is already being added.")
                             continue
                         }
-                        reservedCatalogIDs.insert(attribution.catalogItemID)
+                        reservedCatalogIDs.insert(originalCatalogItemID)
                     }
                     let mediaURL = package?.assetURL ?? url.resolvingSymlinksInPath()
                     guard (try? mediaURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
@@ -915,14 +921,12 @@ import UniformTypeIdentifiers
                         kind = "video"
                     }
                     guard !Task.isCancelled else { break }
-                    let existingIndex = sourceAttribution.flatMap { value in
-                        self.state.wallpapers.firstIndex(where: { $0.sourceAttribution?.catalogItemID == value.catalogItemID })
-                    }
-                    let existingWallpaper = existingIndex.map { self.state.wallpapers[$0] }
-                    if let existingWallpaper, let existingURL = self.disk.url(for: existingWallpaper),
-                       (try? existingURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    if let originalCatalogItemID, self.hasCatalogDownload(originalCatalogItemID) {
                         failures.append("\(url.lastPathComponent): This wallpaper is already in your library.")
                         continue
+                    }
+                    let existingWallpaper = originalCatalogItemID.flatMap { itemID in
+                        self.state.wallpapers.first { $0.originalCatalogItemID == itemID }
                     }
                     let id = existingWallpaper?.id ?? UUID().uuidString
                     let file = (existingWallpaper == nil ? id : UUID().uuidString)
@@ -978,9 +982,9 @@ import UniformTypeIdentifiers
                     w.kind = kind
                     w.file = file
                     w.sourceAttribution = attribution
+                    w.originalCatalogItemID = originalCatalogItemID
                     if currentIndex != nil {
                         pendingRepairs[id] = w
-                        if package != nil { packageRepairIDs.insert(id) }
                     } else {
                         pendingWallpapers.append(w)
                         newIDs.insert(id)
@@ -1014,14 +1018,8 @@ import UniformTypeIdentifiers
                 merged.file = staged.file
                 merged.sourceAttribution = staged.sourceAttribution
                 merged.mediaFacts = staged.mediaFacts
-                if packageRepairIDs.contains(id) {
-                    merged.tags = staged.tags
-                    merged.metadata = staged.metadata
-                    merged.videoEdit = staged.videoEdit
-                } else {
-                    if merged.metadata == nil { merged.metadata = SceneMetadata() }
-                    if merged.metadata?.color == nil { merged.metadata?.color = staged.metadata?.color }
-                }
+                if merged.metadata == nil { merged.metadata = SceneMetadata() }
+                if merged.metadata?.color == nil { merged.metadata?.color = staged.metadata?.color }
                 self.state.wallpapers[index] = merged
             }
             self.state.wallpapers.append(contentsOf: pendingWallpapers)

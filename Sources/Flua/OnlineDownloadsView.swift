@@ -29,11 +29,7 @@ final class OnlineDownloadCoordinator: ObservableObject {
     }
 
     func isDownloaded(_ item: OnlineWallpaper, library: Library) -> Bool {
-        library.state.wallpapers.contains { wallpaper in
-            guard wallpaper.sourceAttribution?.catalogItemID == item.catalogItemID,
-                  let file = library.disk.url(for: wallpaper) else { return false }
-            return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }
+        library.hasCatalogDownload(item.catalogItemID)
     }
 
     func start(_ item: OnlineWallpaper, library: Library) {
@@ -60,7 +56,7 @@ final class OnlineDownloadCoordinator: ObservableObject {
                 }
                 self.states[item.id] = .importing
                 self.transferTasks.removeValue(forKey: item.id)
-                let importTask = library.importMedia([temporaryFile], sourceAttribution: item.attribution,
+                let importTask = library.importMedia([temporaryFile], catalogDownload: item.attribution,
                     titleOverride: item.title) { [weak self] ids, error in
                         try? FileManager.default.removeItem(at: temporaryFile)
                         guard let self else { return }

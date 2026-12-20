@@ -217,7 +217,7 @@ import Foundation
             modificationNotice: " " + notice + " ")
         var wallpaper = Wallpaper(title: "Ocean", kind: "video", tags: "water, blue",
                                   metadata: SceneMetadata(creditTitle: "Original clip", creditURL: "https://example.com/credit"),
-                                  sourceAttribution: attribution)
+                                  sourceAttribution: attribution, originalCatalogItemID: attribution.catalogItemID)
         let staging = try stage("round-trip")
         let destination = root.appendingPathComponent("round-trip.flua", isDirectory: true)
         try publish(wallpaper, staging, destination)
@@ -230,6 +230,7 @@ import Foundation
         var expectedAttribution = attribution
         expectedAttribution.modificationNotice = attribution.modificationNotice! + " " + WallpaperSourceAttribution.videoExportNotice
         precondition(imported.sourceAttribution == expectedAttribution)
+        precondition(imported.manifest["originalCatalogItemID"] == nil)
 
         wallpaper.sourceAttribution = imported.sourceAttribution
         let manifestLimit = 1_024 * 1_024

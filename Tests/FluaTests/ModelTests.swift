@@ -559,6 +559,7 @@ import Foundation
         let oldSchema = Data("{\"id\":\"old\",\"title\":\"Old scene\",\"kind\":\"video\",\"tags\":\"\",\"favorite\":false,\"speed\":1,\"volume\":0,\"dimming\":0,\"fit\":false}".utf8)
         let oldWallpaper = try JSONDecoder().decode(Wallpaper.self, from: oldSchema)
         precondition(oldWallpaper.videoEdit == nil && oldWallpaper.metadata == nil && oldWallpaper.sourceAttribution == nil)
+        precondition(oldWallpaper.originalCatalogItemID == nil)
         // Regression: older persisted catalogs carrying `volume` still decode; the dropped field is not re-published.
         let reencoded = String(data: try JSONEncoder().encode(oldWallpaper), encoding: .utf8)!
         precondition(!reencoded.contains("volume"))
@@ -569,6 +570,11 @@ import Foundation
             licenseName: "Public domain", licenseURL: "https://svs.gsfc.nasa.gov/help/",
             modificationNotice: "Preview excerpt resized for Flua.")
         let savedAttribution = try JSONDecoder().decode(Wallpaper.self, from: JSONEncoder().encode(attributedWallpaper)).sourceAttribution
+        var originalDownload = attributedWallpaper
+        originalDownload.originalCatalogItemID = "original-download-id"
+        let restoredDownload = try JSONDecoder().decode(Wallpaper.self, from: JSONEncoder().encode(originalDownload))
+        precondition(restoredDownload.originalCatalogItemID == "original-download-id"
+            && restoredDownload.sourceAttribution == savedAttribution)
         precondition(savedAttribution == attributedWallpaper.sourceAttribution)
         precondition(savedAttribution?.isValid == true)
         var archivedSourceAttribution = attributedWallpaper

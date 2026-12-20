@@ -1395,11 +1395,10 @@ enum SmokeRunner {
             catch { results["preserveSourceOnExport"] = FileManager.default.fileExists(atPath: videoURL.path) }
             var attributedVideo = edited
             let longLicenseNotice = String(repeating: "a", count: WallpaperSourceAttribution.maximumModificationNoticeCount)
-            attributedVideo.sourceAttribution = WallpaperSourceAttribution(
-                catalogItemID: "dareful-koolau-mountains", sourceName: "Dareful",
-                sourceURL: "https://dareful.com/koolau-mountains-aerial/", creator: "Joel Holland",
-                licenseName: "CC BY 4.0", licenseURL: "https://creativecommons.org/licenses/by/4.0/",
-                modificationNotice: longLicenseNotice)
+            let catalogItem = OnlineCatalog.items.first { $0.id == "dareful-koolau-mountains-aerial" }!
+            var packageAttribution = catalogItem.attribution
+            packageAttribution.modificationNotice = longLicenseNotice
+            attributedVideo.sourceAttribution = packageAttribution
             _ = library.edit(attributedVideo)
             let packageURL = out.appendingPathComponent("Portable.flua", isDirectory: true)
             try await Library.exportPackage(attributedVideo, source: videoURL, destination: packageURL)
@@ -1443,6 +1442,8 @@ enum SmokeRunner {
             results["attributedPackageVariant"] = library.state.wallpapers.filter {
                 $0.sourceAttribution?.catalogItemID == attributedVideo.sourceAttribution?.catalogItemID
             }.count == 2
+            results["catalogDownloadProvenance"] = try await verifyCatalogDownloadProvenance(
+                item: catalogItem, packageURL: packageURL, sourceURL: videoURL, output: out)
             var unclassified = edited
             unclassified.tags = "unknown-color"
             unclassified.metadata?.color = "Unknown"
@@ -1904,7 +1905,7 @@ enum SmokeRunner {
                 !window.isVisible || window.alphaValue == 0
             }
             if results["nonPlaybackWindowsHidden"] as? Bool != true { failures.append("nonPlaybackWindowsHidden") }
-            let required = [ "unfinishedWallpaperAlert", "onlineCatalogContract", "onlinePreviewFrameLayout", "attributedPackageVariant", "libraryWindowChrome", "instantInspectorResize", "independentPlaylistTimers", "linkedPlaylistAdvancesOnce", "configurationDraftPreviewUsesLivePlaylist", "configurationDraftPreservesPlaylistProgress", "configurationDraftPreservesRemoval", "applySelectedSurfaceOnly", "applyLockScreenOnly", "surfaceControlsApplyHiddenMode", "configurePickerLinkedNormalizesToDesktop", "fileDrop", "fileDropUndo", "blockedImportRevealed", "importRevealsAdded", "editorCancel", "editorSave", "editorSaveFailureRetry", "editorSaveFailureWindowVisible", "editorPreservesNewerEdits", "editorRejectsInvalidDraft", "editorRejectsMissingWallpaper", "playlistFileImport", "importUndo", "playlistExistingAdd", "inspectorSceneInteraction", "inspectorVideoInteraction", "explicitSystemAccent", "systemAccentDefault", "accentSelection", "unknownAccentFallback", "systemAccentReset", "importFacts", "rotatedFacts", "missingFacts", "legacyBackfill", "staleEditPreservesFacts", "unknownColorBackfill", "unknownColorRoundTrip", "blockedDiscover", "tagFiltering", "combinedBrowsing", "clearFiltersPreservesBlockedTags", "clearFilters", "imageImport", "imageExportCancellation", "imageExportReplacement", "imageExportPreservesSource", "videoImport", "symlinkImportIsIndependent", "sameIDAnimatedPreviewReloadedAfterRepair", "sameIDStillPreviewReloadedAfterRepair", "videoReady", "videoPlaying", "videoLooped", "videoPaused", "videoResumed", "liveAdjustmentPreservesTime", "liveAdjustmentSpeed", "stillHeld", "stillIgnoresResume", "stillPreservesSource", "sceneStillMode", "desktopStill", "desktopStillSurvivesPause", "playlistPauseStatus", "playlistResumeStatus", "desktopStillPersisted", "desktopStillPreservesSource", "render_image", "render_aurora", "render_cosmos", "render_ocean", "render_ember", "render_ink", "render_dunes", "render_contour", "render_opal", "render_pelagic", "render_lanterns", "render_rain", "systemWallpaperPreserved", "libraryAssignmentValidated", "nativeDescriptorValidation", "nativeDescriptorValidationRejectsMissing", "nativeCatalogMismatchRejected", "backgroundLaunch", "videoPreviewWindowVisible", "inspectorPreviewOnScreen", "scenePreviewWindowVisible", "scenePreviewReshownWindowVisible", "playlistStart", "playlistNext", "libraryStop", "libraryRoundTrip", "discoverWindow", "windowSnapshot", "videoInformation", "trimmedPlayback", "trimmedExport", "thumbnailExport", "rejectInvalidTrim", "preserveSourceOnExport", "packageRoundTrip", "editorPersistence", "editorWindow", "silentExport", "desktopPlaylistPreservesLockScreen", "desktopStopPreservesLockScreen", "surfaceAssignmentsPersisted"]
+            let required = [ "unfinishedWallpaperAlert", "onlineCatalogContract", "onlinePreviewFrameLayout", "attributedPackageVariant", "catalogDownloadProvenance", "libraryWindowChrome", "instantInspectorResize", "independentPlaylistTimers", "linkedPlaylistAdvancesOnce", "configurationDraftPreviewUsesLivePlaylist", "configurationDraftPreservesPlaylistProgress", "configurationDraftPreservesRemoval", "applySelectedSurfaceOnly", "applyLockScreenOnly", "surfaceControlsApplyHiddenMode", "configurePickerLinkedNormalizesToDesktop", "fileDrop", "fileDropUndo", "blockedImportRevealed", "importRevealsAdded", "editorCancel", "editorSave", "editorSaveFailureRetry", "editorSaveFailureWindowVisible", "editorPreservesNewerEdits", "editorRejectsInvalidDraft", "editorRejectsMissingWallpaper", "playlistFileImport", "importUndo", "playlistExistingAdd", "inspectorSceneInteraction", "inspectorVideoInteraction", "explicitSystemAccent", "systemAccentDefault", "accentSelection", "unknownAccentFallback", "systemAccentReset", "importFacts", "rotatedFacts", "missingFacts", "legacyBackfill", "staleEditPreservesFacts", "unknownColorBackfill", "unknownColorRoundTrip", "blockedDiscover", "tagFiltering", "combinedBrowsing", "clearFiltersPreservesBlockedTags", "clearFilters", "imageImport", "imageExportCancellation", "imageExportReplacement", "imageExportPreservesSource", "videoImport", "symlinkImportIsIndependent", "sameIDAnimatedPreviewReloadedAfterRepair", "sameIDStillPreviewReloadedAfterRepair", "videoReady", "videoPlaying", "videoLooped", "videoPaused", "videoResumed", "liveAdjustmentPreservesTime", "liveAdjustmentSpeed", "stillHeld", "stillIgnoresResume", "stillPreservesSource", "sceneStillMode", "desktopStill", "desktopStillSurvivesPause", "playlistPauseStatus", "playlistResumeStatus", "desktopStillPersisted", "desktopStillPreservesSource", "render_image", "render_aurora", "render_cosmos", "render_ocean", "render_ember", "render_ink", "render_dunes", "render_contour", "render_opal", "render_pelagic", "render_lanterns", "render_rain", "systemWallpaperPreserved", "libraryAssignmentValidated", "nativeDescriptorValidation", "nativeDescriptorValidationRejectsMissing", "nativeCatalogMismatchRejected", "backgroundLaunch", "videoPreviewWindowVisible", "inspectorPreviewOnScreen", "scenePreviewWindowVisible", "scenePreviewReshownWindowVisible", "playlistStart", "playlistNext", "libraryStop", "libraryRoundTrip", "discoverWindow", "windowSnapshot", "videoInformation", "trimmedPlayback", "trimmedExport", "thumbnailExport", "rejectInvalidTrim", "preserveSourceOnExport", "packageRoundTrip", "editorPersistence", "editorWindow", "silentExport", "desktopPlaylistPreservesLockScreen", "desktopStopPreservesLockScreen", "surfaceAssignmentsPersisted"]
             for key in required + ["compactWindow", "downloadsCompactWindow", "mirroredDisplayCoverage", "mirroredDisplayNames"] where results[key] as? Bool != true { failures.append(key) }
             for (key, value) in results where key.hasPrefix("surfaceControls") && value as? Bool != true { failures.append(key) }
         } catch { failures.append(String(reflecting: error)) }
@@ -2208,6 +2209,52 @@ enum SmokeRunner {
         window.appearance = original
         window.contentView?.appearance = originalContentAppearance
     }
+    private struct DownloadStatusCatalog: OnlineCatalogPageLoading {
+        let item: OnlineWallpaper
+
+        func load(_ request: OnlineCatalogPageRequest) async throws -> OnlineCatalogPage {
+            OnlineCatalogPage(items: request.source == .dareful ? [item] : [], nextCursor: nil)
+        }
+    }
+
+    @MainActor private static func verifyCatalogDownloadProvenance(item: OnlineWallpaper, packageURL: URL,
+                                                                   sourceURL: URL, output: URL) async throws -> Bool {
+        let library = try Library(root: output.appendingPathComponent("DownloadStatusLibrary"), systemPlaybackEnabled: false)
+        library.tick?.invalidate()
+        guard let variantImport = library.importMedia([packageURL]) else { return false }
+        await variantImport.value
+        guard library.state.wallpapers.contains(where: {
+            $0.sourceAttribution?.catalogItemID == item.catalogItemID && $0.originalCatalogItemID == nil
+        }) else { return false }
+
+        let browser = OnlineCatalogBrowser(loader: DownloadStatusCatalog(item: item))
+        let downloads = OnlineDownloadCoordinator()
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 850),
+                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = NSHostingView(rootView: ScrollView {
+            OnlineDownloadsView(browser: browser)
+        }
+        .background(Color.white)
+        .environment(\.colorScheme, .light)
+        .environmentObject(library)
+        .environmentObject(downloads))
+        park(window)
+        window.orderBack(nil)
+        browser.search(query: "", filter: .source(.dareful))
+        await pause(0.5)
+        guard browser.items == [item], downloads.state(for: item, library: library) == .ready else { return false }
+        captureView(window, to: output.appendingPathComponent("Flua-catalog-credit-only.png"))
+        guard let originalImport = library.importMedia([sourceURL], catalogDownload: item.attribution,
+                                                       titleOverride: item.title) else { return false }
+        await originalImport.value
+        await pause(0.5)
+        captureView(window, to: output.appendingPathComponent("Flua-catalog-original-downloaded.png"))
+        return downloads.state(for: item, library: library) == .downloaded
+    }
+
     @MainActor static func captureView(_ window: NSWindow, to url: URL) {
         if let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: bitmap)

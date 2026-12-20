@@ -19,6 +19,7 @@ struct Wallpaper: Codable, Identifiable, Equatable, Sendable {
     var mediaFacts: MediaFacts?
     var dateAdded: Date?
     var sourceAttribution: WallpaperSourceAttribution?
+    var originalCatalogItemID: String?
 }
 
 struct WallpaperSourceAttribution: Codable, Equatable, Sendable {

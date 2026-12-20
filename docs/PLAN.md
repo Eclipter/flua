@@ -14,7 +14,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 ## Audit remediation batch (Flua 0.1.8)
 
 - **F08** Stop accepting imports and package exports during Quit. Wait for active transfers to finish or cancel and clean up before exit. Test that interrupted transfers leave no uncommitted copies or staging files.
-- **F10** Track original catalog downloads separately from publisher credit. Deduplicate and repair only known originals, preserve edited variants and test libraries with legacy entries, missing files and both variants and originals.
 - **F12** Validate thumbnail origins before showing catalog cards and fetch images through the bounded HTTPS policy. Test that initial requests and redirects stay within the publisher’s allowed hosts.
 - **F13** Skip scheduled native Apply when the wallpaper and mode stay the same. Preserve playlist timing and manual reapply, and test repeated advancement with one eligible item.
 - **F16** Keep lint and add a compatible Apple Silicon macOS CI job for `make test`, `make build` and `make wallpaper-test`. Record those checks locally before release until a suitable runner is available.

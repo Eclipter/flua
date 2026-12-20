@@ -244,6 +244,7 @@ actor ImportInspectionGate {
         try await importImageDecoderTests(dir.appendingPathComponent("image-import", isDirectory: true))
         try await importReferenceMovieTests(dir.appendingPathComponent("video-import", isDirectory: true))
         try await sourceDownloadDuplicateTests(dir.appendingPathComponent("online-download-import", isDirectory: true))
+        try await sourceDownloadProvenanceTests(dir.appendingPathComponent("online-download-provenance", isDirectory: true))
         try await pendingImportCommitTests(dir.appendingPathComponent("pending-import-commit", isDirectory: true))
 
         try stopRoutingFailureTests(dir.appendingPathComponent("stop-routing", isDirectory: true))
@@ -680,10 +681,11 @@ actor ImportInspectionGate {
         try Data("existing media".utf8).write(to: existingFile)
         var existing = Wallpaper(id: "existing", title: "Edited title", kind: "video", file: "already.mov",
             tags: "saved tags", favorite: true, metadata: SceneMetadata(details: "kept details"),
-            dateAdded: Date(timeIntervalSince1970: 42), sourceAttribution: attribution)
+            dateAdded: Date(timeIntervalSince1970: 42), sourceAttribution: attribution,
+            originalCatalogItemID: attribution.catalogItemID)
         library.state.wallpapers = [existing]
         var duplicateCompleted = false
-        let duplicateTask = library.importMedia([root.appendingPathComponent("unused.mov")], sourceAttribution: attribution) { ids, error in
+        let duplicateTask = library.importMedia([root.appendingPathComponent("unused.mov")], catalogDownload: attribution) { ids, error in
             duplicateCompleted = ids.isEmpty && error?.contains("already in your library") == true
         }
         precondition(duplicateTask == nil && duplicateCompleted)
@@ -696,7 +698,7 @@ actor ImportInspectionGate {
         existing.metadata?.details = "saved details"
         library.state.wallpapers = [existing]
         library.state.playlists = [Playlist(id: "kept", name: "Kept playlist", items: [existing.id])]
-        library.importMedia([source], sourceAttribution: attribution, titleOverride: "Catalog title")
+        library.importMedia([source], catalogDownload: attribution, titleOverride: "Catalog title")
         await waitForImport(library)
         let repaired = library.state.wallpapers.filter { $0.sourceAttribution?.catalogItemID == attribution.catalogItemID }
         precondition(repaired.count == 1 && repaired[0].id == existing.id, "Re-download created a duplicate wallpaper")
@@ -732,6 +734,7 @@ actor ImportInspectionGate {
         var concurrentAttribution = attribution
         concurrentAttribution.catalogItemID = "nasa-concurrent-repair"
         concurrentRepair.sourceAttribution = concurrentAttribution
+        concurrentRepair.originalCatalogItemID = concurrentAttribution.catalogItemID
         concurrentLibrary.state.wallpapers = [preceding, concurrentRepair]
         precondition(concurrentLibrary.save())
         let inspectionGate = ImportInspectionGate()
@@ -739,7 +742,7 @@ actor ImportInspectionGate {
             await inspectionGate.hold()
             return await MediaInspection.load(url: url, kind: kind, thumbnail: thumbnail)
         }
-        concurrentLibrary.importMedia([source], sourceAttribution: concurrentAttribution)
+        concurrentLibrary.importMedia([source], catalogDownload: concurrentAttribution)
         await inspectionGate.waitUntilStarted()
         preceding.title = "Removed while repair was suspended"
         concurrentLibrary.remove(preceding)
@@ -770,6 +773,7 @@ actor ImportInspectionGate {
         var removedAttribution = concurrentAttribution
         removedAttribution.catalogItemID = "nasa-removed-repair"
         removedRepair.sourceAttribution = removedAttribution
+        removedRepair.originalCatalogItemID = removedAttribution.catalogItemID
         removedLibrary.state.wallpapers = [removedRepair]
         precondition(removedLibrary.save())
         let removalGate = ImportInspectionGate()
@@ -777,7 +781,7 @@ actor ImportInspectionGate {
             await removalGate.hold()
             return await MediaInspection.load(url: url, kind: kind, thumbnail: thumbnail)
         }
-        removedLibrary.importMedia([source], sourceAttribution: removedAttribution)
+        removedLibrary.importMedia([source], catalogDownload: removedAttribution)
         await removalGate.waitUntilStarted()
         removedLibrary.remove(removedRepair)
         await removalGate.release()
@@ -797,8 +801,9 @@ actor ImportInspectionGate {
         let outsideMedia = root.appendingPathComponent("escaped.mov")
         precondition(!FileManager.default.fileExists(atPath: outsideMedia.path))
         unsafeLibrary.state.wallpapers = [Wallpaper(id: "../../escaped", title: "Kept title", kind: "video",
-            file: "missing.mov", tags: "kept tags", favorite: true, sourceAttribution: unsafeAttribution)]
-        unsafeLibrary.importMedia([source], sourceAttribution: unsafeAttribution)
+            file: "missing.mov", tags: "kept tags", favorite: true, sourceAttribution: unsafeAttribution,
+            originalCatalogItemID: unsafeAttribution.catalogItemID)]
+        unsafeLibrary.importMedia([source], catalogDownload: unsafeAttribution)
         await waitForImport(unsafeLibrary)
         guard let repairedUnsafe = unsafeLibrary.state.item("../../escaped"),
               let repairedUnsafeURL = unsafeLibrary.disk.url(for: repairedUnsafe) else {
@@ -811,6 +816,88 @@ actor ImportInspectionGate {
             && !FileManager.default.fileExists(atPath: outsideMedia.path),
             "Repair escaped Media or changed the existing wallpaper record")
         print("PASS: catalog downloads preserve existing records, reject duplicates, and repair missing media without losing edits")
+    }
+
+    @MainActor
+    static func sourceDownloadProvenanceTests(_ root: URL) async throws {
+        let fm = FileManager.default
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        let legacyDisk = try LibraryDisk(root: libraryRoot)
+        let attribution = WallpaperSourceAttribution(catalogItemID: "nasa-shared-credit", sourceName: "NASA SVS",
+            sourceURL: "https://svs.gsfc.nasa.gov/12729/", creator: "NASA", licenseName: "Public domain",
+            licenseURL: "https://svs.gsfc.nasa.gov/help/", modificationNotice: nil)
+        let source = root.appendingPathComponent("download.mov")
+        try await writeVideoFixture(source)
+        let inspection = await MediaInspection.load(url: source, kind: "video")
+        let legacy = Wallpaper(id: "legacy", title: "Legacy credited clip", kind: "video",
+            file: "legacy.mov", tags: "saved tags", favorite: true, metadata: SceneMetadata(color: inspection.color),
+            mediaFacts: inspection.facts, sourceAttribution: attribution)
+        let legacyMissing = Wallpaper(id: "legacy-missing", title: "Missing legacy clip", kind: "video",
+            file: "missing.mov", sourceAttribution: attribution)
+        let legacyFile = legacyDisk.assets.appendingPathComponent("legacy.mov")
+        try fm.copyItem(at: source, to: legacyFile)
+        let sourceBytes = try Data(contentsOf: source)
+        var legacyState = LibraryState.initial
+        legacyState.wallpapers = [legacy, legacyMissing]
+        try legacyDisk.saveManifest(legacyState)
+
+        let library = try Library(root: libraryRoot, systemPlaybackEnabled: false)
+        library.tick?.invalidate()
+        func package(_ title: String) throws -> URL {
+            let folder = root.appendingPathComponent(title + ".flua", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            try fm.copyItem(at: source, to: folder.appendingPathComponent("asset.mov"))
+            let encoded = try JSONEncoder().encode(attribution)
+            let manifest: [String: Any] = [
+                "type": "video", "title": title, "files": ["asset": "asset.mov"],
+                "sourceAttribution": try JSONSerialization.jsonObject(with: encoded),
+                "originalCatalogItemID": attribution.catalogItemID
+            ]
+            try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+            return folder
+        }
+        library.importMedia([try package("Portrait cut"), try package("Wide cut")])
+        await waitForImport(library)
+        let variants = library.state.wallpapers.filter { ["Portrait cut", "Wide cut"].contains($0.title) }
+        precondition(variants.count == 2, "Shared publisher credit suppressed a distinct package import")
+        precondition(variants.allSatisfy { $0.sourceAttribution == attribution && $0.originalCatalogItemID == nil })
+        precondition(!library.hasCatalogDownload(attribution.catalogItemID))
+
+        let originalImport = library.importMedia([source], catalogDownload: attribution, titleOverride: "Catalog original")
+        precondition(originalImport != nil, "Legacy attribution blocked a publisher download")
+        await waitForImport(library)
+        guard let original = library.state.wallpapers.first(where: { $0.title == "Catalog original" }),
+              let originalFile = library.disk.url(for: original) else {
+            preconditionFailure("Original download was not saved separately")
+        }
+        precondition(original.sourceAttribution == attribution && original.originalCatalogItemID == attribution.catalogItemID)
+        precondition(library.hasCatalogDownload(attribution.catalogItemID))
+        precondition(library.importMedia([source], catalogDownload: attribution) == nil)
+        let missingVariant = variants.first { $0.title == "Wide cut" }!
+        try fm.removeItem(at: library.disk.url(for: missingVariant)!)
+        try fm.removeItem(at: originalFile)
+        precondition(!library.hasCatalogDownload(attribution.catalogItemID))
+        library.importMedia([source], catalogDownload: attribution)
+        await waitForImport(library)
+        guard let repaired = library.state.item(original.id), let repairedFile = library.disk.url(for: repaired) else {
+            preconditionFailure("Missing original was not repaired")
+        }
+        precondition(repaired.file != original.file && (try? Data(contentsOf: repairedFile)) == sourceBytes)
+        let reloaded = try library.disk.load()
+        precondition(reloaded.item(original.id) == repaired && repaired.originalCatalogItemID == attribution.catalogItemID)
+        precondition(library.hasCatalogDownload(attribution.catalogItemID))
+        precondition(reloaded.item(legacy.id) == legacy && reloaded.item(legacyMissing.id) == legacyMissing)
+        precondition((try? Data(contentsOf: legacyFile)) == sourceBytes)
+        for variant in variants {
+            precondition(reloaded.item(variant.id) == variant)
+            let file = library.disk.url(for: variant)!
+            if variant.id == missingVariant.id {
+                precondition(!fm.fileExists(atPath: file.path), "Re-download repaired a variant")
+            } else {
+                precondition((try? Data(contentsOf: file)) == sourceBytes)
+            }
+        }
+        print("PASS: catalog downloads and repairs preserve legacy entries and distinct credited variants")
     }
 
     @MainActor
@@ -835,7 +922,7 @@ actor ImportInspectionGate {
             await inspectionGate.hold()
             return await MediaInspection.load(url: url, kind: kind, thumbnail: thumbnail)
         }
-        library.importMedia([source], playlistID: playlist.id, sourceAttribution: attribution)
+        library.importMedia([source], playlistID: playlist.id, catalogDownload: attribution)
         await inspectionGate.waitUntilStarted()
         precondition(library.state.item(existing.id) != nil
             && !library.state.wallpapers.contains { $0.sourceAttribution?.catalogItemID == attribution.catalogItemID },
@@ -881,7 +968,7 @@ actor ImportInspectionGate {
         duplicateLibrary.tick?.invalidate()
         var duplicateAttribution = attribution
         duplicateAttribution.catalogItemID = "pending-import-batch-duplicate"
-        duplicateLibrary.importMedia([source, source], sourceAttribution: duplicateAttribution)
+        duplicateLibrary.importMedia([source, source], catalogDownload: duplicateAttribution)
         await waitForImport(duplicateLibrary)
         let batchDuplicates = duplicateLibrary.state.wallpapers.filter {
             $0.sourceAttribution?.catalogItemID == duplicateAttribution.catalogItemID
