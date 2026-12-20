@@ -627,7 +627,7 @@ import UniformTypeIdentifiers
         return true
     }
     private func scheduleNativeAssignmentRefresh(for displays: [String]) {
-        guard nativeRoutingAvailable, !displays.isEmpty else { return }
+        guard nativeRoutingAvailable else { return }
         let connected = connectedIDs
         let refreshDisplays = state.nativeAssignmentRefreshDisplays(changed: displays, connected: connected, mirrored: resolvedDisplayMode(state.displayMode) == "mirrored")
         guard !refreshDisplays.isEmpty else { return }
@@ -668,8 +668,9 @@ import UniformTypeIdentifiers
             if self.nativeSetupBusy { self.scheduleNativeRefresh(); return }
             let queuedDisplays = self.pendingNativeAssignmentDisplays
             self.pendingNativeAssignmentDisplays.removeAll()
-            let connected = self.connectedIDs.filter { queuedDisplays.contains($0) }
-            let displays = self.state.nativeRestorationDisplays(connected: connected)
+            let candidates = self.connectedIDs.filter { queuedDisplays.contains($0) }
+            let mirroredMode = resolvedDisplayMode(self.state.displayMode) == "mirrored"
+            let displays = self.state.nativeAssignmentRefreshDisplays(changed: candidates, connected: candidates, mirrored: mirroredMode)
             let ids = self.pendingNativeEdits
             self.pendingNativeEdits.subtract(ids)
             let items = providerCatalog(from: self.state).items.filter { ids.contains($0.id) }
@@ -682,8 +683,9 @@ import UniformTypeIdentifiers
             }
             do {
                 if !displays.isEmpty {
-                    let assignments = try self.savedNativeAssignments(for: displays)
-                    let mirrored = resolvedDisplayMode(self.state.displayMode) == "mirrored" && Set(displays) == Set(self.connectedIDs)
+                    let activeDisplays = self.state.nativeRestorationDisplays(connected: displays)
+                    let assignments = try self.savedNativeAssignments(for: activeDisplays)
+                    let mirrored = mirroredMode && Set(displays) == Set(self.connectedIDs)
                     let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
                     try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: displays, mirrored: mirrored, root: root, clearingUnassigned: true) }.value
                     self.state.nativeCleanupDisplays.subtract(displays)

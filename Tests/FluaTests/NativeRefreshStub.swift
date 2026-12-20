@@ -25,7 +25,29 @@ enum NativeWallpaper {
     static func providerPID() throws -> pid_t? { pid }
     static func recoverPlayback(root: URL) throws { lock.lock(); checks += 1; lock.unlock() }
 
-    static func apply(_ assignments: [String: NativeWallpaperStore.Assignment], targeting displays: [String], mirrored: Bool, root: URL, reloadUnchanged: Bool = true, clearingUnassigned: Bool = false) throws {}
+    struct ApplyCall: Equatable {
+        let displays: [String]
+        let assignedDisplays: Set<String>
+        let mirrored: Bool
+        let clearingUnassigned: Bool
+    }
+
+    private static var applyCalls: [ApplyCall] = []
+    static func takeApplyCalls() -> [ApplyCall] {
+        lock.lock()
+        defer {
+            applyCalls.removeAll()
+            lock.unlock()
+        }
+        return applyCalls
+    }
+
+    static func apply(_ assignments: [String: NativeWallpaperStore.Assignment], targeting displays: [String], mirrored: Bool, root: URL, reloadUnchanged: Bool = true, clearingUnassigned: Bool = false) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        applyCalls.append(ApplyCall(displays: displays, assignedDisplays: Set(assignments.keys),
+                                    mirrored: mirrored, clearingUnassigned: clearingUnassigned))
+    }
     static func stop(displays: [String], mirrored: Bool, root: URL) throws -> Bool { true }
     static func remove(root: URL) throws {}
     static func refresh(_ item: ProviderCatalog.Item, root: URL) throws {

@@ -13,7 +13,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 
 ## Audit remediation batch (Flua 0.1.8)
 
-- **F04** Limit native refresh after removal in Per Display mode to affected active displays and displays with pending cleanup. Preserve Mirrored group behavior and test with an unrelated display whose choice has changed or whose file is missing.
 - **F05** Retain queued Lock Screen cleanup after a Desktop-only Apply. Clear the pending marker after successfully restoring the affected surface and test the sequence with independent surfaces.
 - **F06** Acknowledge native refresh work item by item after success. Retain failures for bounded retries and persist unfinished work or report it at Quit. Test recovery from catalog, assignment and edit failures.
 - **F07** Roll back failed preference saves and apply UI changes only after the save succeeds. Commit Undo Import as a single mutation and keep it available after failure. Test failed saves for blocked tags, Dock visibility and multi-item undo.

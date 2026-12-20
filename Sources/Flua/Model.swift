@@ -308,9 +308,9 @@ struct LibraryState: Codable {
     }
 
     func nativeAssignmentRefreshDisplays(changed: [String], connected: [String], mirrored: Bool) -> [String] {
-        let candidates = mirrored ? connected : changed
-        guard !nativeRestorationDisplays(connected: candidates).isEmpty else { return [] }
-        return nativeRestorationDisplays(connected: connected)
+        if mirrored { return changed.isEmpty ? [] : nativeRestorationDisplays(connected: connected) }
+        let affected = Set(changed)
+        return connected.filter { nativeCleanupDisplays.contains($0) || (affected.contains($0) && nativePlayback[$0] == true) }
     }
 
     func nativeApplicationDisplays(targeted: [String], connected: [String]) -> [String] {

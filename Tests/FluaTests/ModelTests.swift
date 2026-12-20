@@ -381,8 +381,12 @@ import Foundation
         var activeNativeDisplays = nativeRoundTrip
         activeNativeDisplays.nativePlayback = ["active": true, "second": true, "stopped": false]
         precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: ["stopped"], connected: ["active", "second", "stopped"], mirrored: false) == [])
-        precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: ["active"], connected: ["active", "second", "stopped"], mirrored: false) == ["active", "second"])
+        precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: ["active"], connected: ["active", "second", "stopped"], mirrored: false) == ["active"])
         precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: ["stopped"], connected: ["active", "second", "stopped"], mirrored: true) == ["active", "second"])
+        let connected = ["active", "second", "stopped", "removed-display"]
+        precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: ["active", "disconnected"], connected: connected, mirrored: false) == ["active", "removed-display"])
+        precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: [], connected: connected, mirrored: false) == ["removed-display"])
+        precondition(activeNativeDisplays.nativeAssignmentRefreshDisplays(changed: [], connected: connected, mirrored: true).isEmpty)
         precondition(activeNativeDisplays.nativeApplicationDisplays(targeted: ["stopped"], connected: ["active", "second", "stopped"]) == ["active", "second", "stopped"])
         var nativeAssignments = LibraryState.initial
         nativeAssignments.assign("aurora", display: "active")

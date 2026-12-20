@@ -79,5 +79,59 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         let item = saved.items.first { $0.id == wallpaper.id }!
         precondition(item.trimStart == 2 && item.trimEnd == 4 && item.still == 3)
         print("PASS: quit drains queued video trim and cover refresh before exit")
+        try await verifyRemovalRefresh(root: root.appendingPathComponent("Removal"))
+    }
+
+    @MainActor static func verifyRemovalRefresh(root: URL) async throws {
+        for (mode, missingMedia, affectsActive) in [
+            ("perDisplay", false, true),
+            ("perDisplay", true, true),
+            ("perDisplay", false, false),
+            ("mirrored", false, true)
+        ] {
+            let mirrored = mode == "mirrored"
+            let testRoot = root.appendingPathComponent("\(mode)-\(missingMedia)-\(affectsActive)")
+            NativeWallpaper.catalogURL = testRoot.appendingPathComponent("catalog.json")
+            let library = try Library(root: testRoot)
+            library.tick?.invalidate()
+            await library.finishNativeWork()
+
+            let affected = "removal-display"
+            let unrelated = "unrelated-display"
+            let pending = "cleanup-only"
+            library.screens = []
+            library.mirrorDisplays = [(affected, "Affected"), (unrelated, "Unrelated")]
+            library.state.displayMode = mode
+            library.state.nativePlayback = [affected: true, unrelated: true]
+            library.state.assign(affectsActive ? "aurora" : "ocean", display: affected)
+            library.state.assign("ocean", display: unrelated)
+            if !mirrored {
+                library.mirrorDisplays.append((pending, "Cleanup"))
+                library.state.nativeCleanupDisplays = [pending, "offline-cleanup"]
+                library.state.nativePlayback[pending] = false
+                library.state.assign("cosmos", display: pending)
+            }
+            let missing = Wallpaper(id: "missing", title: "Missing", kind: "video", file: "Media/missing.mov")
+            library.state.wallpapers.append(missing)
+            library.state.assign(missingMedia ? missing.id : "ember", display: unrelated)
+            let unrelatedChoice = library.state.displays[unrelated]
+            library.remove(library.state.item("aurora")!)
+            await library.finishNativeWork()
+
+            let targets = (affectsActive ? [affected] : []) + [mirrored ? unrelated : pending]
+            let expected = NativeWallpaper.ApplyCall(displays: targets,
+                assignedDisplays: mirrored ? [unrelated] : [], mirrored: mirrored, clearingUnassigned: true)
+            let calls = NativeWallpaper.takeApplyCalls()
+            precondition(calls == [expected], "Unexpected refresh in \(testRoot.lastPathComponent): \(calls), error \(String(describing: library.error))")
+            precondition(library.error == nil)
+            let saved = try library.disk.load()
+            precondition(saved.nativePlayback[affected] == !affectsActive && saved.nativePlayback[unrelated] == true)
+            precondition(saved.nativeCleanupDisplays == (mirrored ? [] : ["offline-cleanup"]))
+            precondition(saved.displays[unrelated] == unrelatedChoice)
+            if !mirrored {
+                precondition(saved.nativePlayback[pending] == false && saved.displays[pending]?.desktop.wallpaperID == "cosmos")
+            }
+        }
+        print("PASS: removal refreshes affected and pending displays, ignores unrelated changes or missing media, and preserves the mirrored group")
     }
 }
