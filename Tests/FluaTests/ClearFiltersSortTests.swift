@@ -142,6 +142,56 @@ actor ImportInspectionGate {
     }
 
     @MainActor
+    static func configurationDraftBatchTests(_ root: URL) async throws {
+        let library = try Library(root: root, systemPlaybackEnabled: false)
+        library.tick?.invalidate()
+        await library.finishCatalogWrites()
+        let display = "configuration-drafts"
+        library.screens = []
+        library.mirrorDisplays = [(display, "Configuration test")]
+        library.selectedDisplayIDs = [display]
+        library.selection = "aurora"
+        library.state.displayMode = "perDisplay"
+        let fixture = (0..<2_000).map { index in
+            var wallpaper = Wallpaper(id: "draft-video-\(index)", title: "Clip \(index)", kind: "video", file: "clip-\(index).mov", tags: "film")
+            wallpaper.videoEdit = VideoEdit(start: 1, end: 4, thumbnail: 2)
+            wallpaper.mediaFacts = MediaFacts(width: 1920, height: 1080, bytes: 2048, sourceDuration: 5)
+            wallpaper.metadata = SceneMetadata(category: "Nature", color: "Blue", motion: "Low")
+            wallpaper.dateAdded = Date(timeIntervalSince1970: Double(index))
+            wallpaper.originalCatalogItemID = "download-\(index)"
+            return wallpaper
+        }
+        library.state.wallpapers.append(contentsOf: fixture)
+
+        for ids in [[String](), ["draft-video-1999"], ["draft-video-0", "aurora", "draft-video-900"]] {
+            var expected = library.state.wallpapers
+            for (offset, id) in ids.enumerated() {
+                let index = expected.firstIndex { $0.id == id }!
+                var draft = expected[index]
+                draft.fit.toggle()
+                draft.speed = 1.5 + Double(offset) / 4
+                draft.dimming = 0.3 + Double(offset) / 10
+                library.editConfiguration(draft)
+
+                library.state.wallpapers[index].title += " (updated)"
+                library.state.wallpapers[index].favorite.toggle()
+                expected[index] = library.state.wallpapers[index]
+                expected[index].fit = draft.fit
+                expected[index].speed = draft.speed
+                expected[index].dimming = draft.dimming
+            }
+            library.applySelected()
+            await waitForNativePublication(library)
+            let saved = try library.disk.load()
+            precondition(library.error == nil)
+            precondition(library.state.wallpapers == expected && saved.wallpapers == expected,
+                         "Applying \(ids.count) drafts changed unrelated wallpaper fields or missed a draft")
+            precondition(saved.displays[display]?.desktop.wallpaperID == "aurora")
+        }
+        print("PASS: zero, one and several settings drafts commit by ID in a large library and preserve newer wallpaper fields")
+    }
+
+    @MainActor
     static func catalogDrainTests(_ root: URL) async throws {
         let library = try Library(root: root, systemPlaybackEnabled: false)
         library.tick?.invalidate()
@@ -241,6 +291,7 @@ actor ImportInspectionGate {
         try await saveCommitTests(dir.appendingPathComponent("save-commit", isDirectory: true))
         try await catalogDrainTests(dir.appendingPathComponent("catalog-drain", isDirectory: true))
         try await largeCatalogSaveTests(dir.appendingPathComponent("large-catalog", isDirectory: true))
+        try await configurationDraftBatchTests(dir.appendingPathComponent("configuration-drafts", isDirectory: true))
         try await importImageDecoderTests(dir.appendingPathComponent("image-import", isDirectory: true))
         try await importReferenceMovieTests(dir.appendingPathComponent("video-import", isDirectory: true))
         try await sourceDownloadDuplicateTests(dir.appendingPathComponent("online-download-import", isDirectory: true))

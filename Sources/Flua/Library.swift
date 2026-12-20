@@ -298,19 +298,19 @@ import UniformTypeIdentifiers
     }
     @MainActor func applySelected() {
         guard !nativeSetupBusy, hasTargets, let w = selected else { return }
-        let previousState = state
-        state = configuredState
-        for index in state.wallpapers.indices {
-            if let value = previewWallpaper(state.wallpapers[index].id) {
-                state.wallpapers[index].fit = value.fit
-                state.wallpapers[index].speed = value.speed
-                state.wallpapers[index].dimming = value.dimming
+        var updated = configuredState
+        if !wallpaperDrafts.isEmpty {
+            for index in updated.wallpapers.indices {
+                guard let draft = wallpaperDrafts[updated.wallpapers[index].id] else { continue }
+                updated.wallpapers[index].fit = draft.fit
+                updated.wallpapers[index].speed = draft.speed
+                updated.wallpapers[index].dimming = draft.dimming
             }
         }
-        let ids = targetIDs(mode: resolvedDisplayMode(state.displayMode))
+        let ids = targetIDs(mode: resolvedDisplayMode(updated.displayMode))
         let now = Date()
-        for id in ids { state.assign(w.id, display: id, surface: surface, now: now) }
-        guard save() else { state = previousState; return }
+        for id in ids { updated.assign(w.id, display: id, surface: surface, now: now) }
+        guard save(updated) else { return }
         configurationDraft = ConfigurationDraft()
         wallpaperDrafts.removeAll()
         applySavedNativeAssignments(displays: ids, surface: surface)
