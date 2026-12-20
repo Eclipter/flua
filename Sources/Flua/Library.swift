@@ -46,13 +46,14 @@ import UniformTypeIdentifiers
     private var providerExits: [ContinuousClock.Instant] = []
     private var nativeRefreshTask: Task<Void, Never>?
     private var nativeRefreshDebouncing = false
-    private var nativeRefreshRevision = 0
+    private var nativeRefreshPassesRemaining = 0
+    private var nativeRefreshFailure: String?
     private let imageThumbnailQueue = DispatchQueue(label: "Flua.ImageThumbnails", qos: .utility)
     private var thumbnailPublicationTask: Task<Void, Never>?
     private var automaticPlaylistPlaybackEnabled = false
     private var stoppedNativeDisplays = Set<String>()
     private var pendingNativeAssignmentDisplays = Set<String>()
-    private var pendingNativeEdits = Set<String>()
+    private var pendingNativeEdits: [String: UUID] = [:]
     var importTasks = Set<UUID>()
     private var pendingCatalogImports = Set<String>()
     var onChange: (() -> Void)?
@@ -377,7 +378,6 @@ import UniformTypeIdentifiers
             }
         }
         let now = Date()
-        pendingNativeAssignmentDisplays.subtract(ids)
         if nativeRoutingAvailable {
             let mirrored = mode == "mirrored"
             let root = disk.root
@@ -386,6 +386,7 @@ import UniformTypeIdentifiers
                 defer { nativeSetupBusy = false }
                 do {
                     let nativeStopped = try await Task.detached { try NativeWallpaper.stop(displays: ids, mirrored: mirrored, root: root) }.value
+                    pendingNativeAssignmentDisplays.subtract(ids)
                     state.nativeCleanupDisplays.subtract(ids)
                     for id in ids {
                         if !nativeStopped && !stoppedNativeDisplays.contains(id) {
@@ -535,11 +536,8 @@ import UniformTypeIdentifiers
                 let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
                 try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: displays, mirrored: mirrored, root: root, reloadUnchanged: reloadUnchanged, clearingUnassigned: clearingUnassigned) }.value
                 providerExits.removeAll()
-                if clearingUnassigned {
-                    pendingNativeAssignmentDisplays.subtract(displays)
-                    state.nativeCleanupDisplays.subtract(displays)
-                }
-                rememberNativeAssignments(assignments, displays: displays)
+                let saved = rememberNativeAssignments(assignments, displays: displays, clearingUnassigned: clearingUnassigned)
+                if clearingUnassigned && saved { pendingNativeAssignmentDisplays.subtract(displays) }
                 refreshBatteryPower()
                 offerBatteryPauseTip(after: assignments, surface: surface)
                 activity = assignments.isEmpty
@@ -564,14 +562,24 @@ import UniformTypeIdentifiers
         guard hasSavedChoice else { return [:] }
         return try NativeWallpaperStore.assignments(from: state, displays: displays, root: disk.root, provider: NativeWallpaper.identifier, surface: surface)
     }
-    private func rememberNativeAssignments(_ assignments: [String: NativeWallpaperStore.Assignment], displays: [String]) {
+    private func rememberNativeAssignments(_ assignments: [String: NativeWallpaperStore.Assignment], displays: [String], clearingUnassigned: Bool) -> Bool {
+        let previousState = clearingUnassigned ? state : nil
+        let previousStoppedDisplays = stoppedNativeDisplays
+        if clearingUnassigned { state.nativeCleanupDisplays.subtract(displays) }
         automaticPlaylistPlaybackEnabled = true
         for id in displays {
             let active = assignments[id] != nil
             state.nativePlayback[id] = active
             if active { stoppedNativeDisplays.remove(id) } else { stoppedNativeDisplays.insert(id) }
         }
-        save()
+        guard save() else {
+            if let previousState {
+                state = previousState
+                stoppedNativeDisplays = previousStoppedDisplays
+            }
+            return false
+        }
+        return true
     }
     @MainActor func removeNativeProvider() {
         guard systemPlaybackEnabled else { return }
@@ -581,15 +589,17 @@ import UniformTypeIdentifiers
             error = "This build uses a different library. Open the library used to set up native playback."
             return
         }
-        nativeRefreshTask?.cancel()
-        pendingNativeAssignmentDisplays.removeAll()
-        pendingNativeEdits.removeAll()
         nativeSetupBusy = true
         let root = disk.root
         Task {
             defer { nativeSetupBusy = false }
             do {
                 try await Task.detached { try NativeWallpaper.remove(root: root) }.value
+                nativeRefreshTask?.cancel()
+                nativeRefreshTask = nil
+                nativeRefreshDebouncing = false
+                pendingNativeAssignmentDisplays.removeAll()
+                pendingNativeEdits.removeAll()
                 state.nativeCleanupDisplays.removeAll()
                 for id in state.nativePlayback.keys {
                     state.nativePlayback[id] = false
@@ -621,11 +631,11 @@ import UniformTypeIdentifiers
         }
         clearBlockedSelection()
         let current = providerCatalog(from: state).items.first { $0.id == value.id }
-        if let previous, let current,
+        if systemPlaybackEnabled, let previous, let current,
            previous.fit != current.fit || previous.speed != current.speed || previous.dimming != current.dimming ||
            previous.trimStart != current.trimStart || previous.trimEnd != current.trimEnd || previous.still != current.still {
-            pendingNativeEdits.insert(value.id)
-            scheduleNativeRefresh()
+            pendingNativeEdits[value.id] = UUID()
+            requestNativeRefresh()
         }
         return true
     }
@@ -635,9 +645,18 @@ import UniformTypeIdentifiers
         let refreshDisplays = state.nativeAssignmentRefreshDisplays(changed: displays, connected: connected, mirrored: resolvedDisplayMode(state.displayMode) == "mirrored")
         guard !refreshDisplays.isEmpty else { return }
         pendingNativeAssignmentDisplays.formUnion(refreshDisplays)
-        scheduleNativeRefresh()
+        requestNativeRefresh()
     }
-    @MainActor func finishNativeWork() async {
+    private var unfinishedNativeRefresh: String? {
+        guard !pendingNativeAssignmentDisplays.isEmpty || !pendingNativeEdits.isEmpty else { return nil }
+        let targets = pendingNativeAssignmentDisplays.count
+        let edits = pendingNativeEdits.count
+        let displayWork = "\(targets) display \(targets == 1 ? "update" : "updates")"
+        let editWork = "\(edits) wallpaper \(edits == 1 ? "edit" : "edits")"
+        let details = nativeRefreshFailure ?? "An affected display or wallpaper was unavailable."
+        return "Your library changes are saved. The wallpaper refresh has \(displayWork) and \(editWork) pending. \(details)"
+    }
+    @discardableResult @MainActor func finishNativeWork() async -> String? {
         monitoringPlayback = false
         stopWatchingProvider()
         while true {
@@ -645,15 +664,19 @@ import UniformTypeIdentifiers
             if nativeRefreshDebouncing {
                 scheduleNativeRefresh(delay: false)
             }
-            let revision = nativeRefreshRevision
-            if let task = nativeRefreshTask { await task.value }
+            await nativeRefreshTask?.value
             await finishCatalogWrites()
-            if revision == nativeRefreshRevision && !nativeSetupBusy && !nativeRefreshDebouncing { return }
+            if !nativeSetupBusy && nativeRefreshTask == nil { return unfinishedNativeRefresh }
+        }
+    }
+    private func requestNativeRefresh() {
+        nativeRefreshPassesRemaining = 3
+        if nativeRefreshTask == nil || nativeRefreshDebouncing {
+            scheduleNativeRefresh()
         }
     }
     private func scheduleNativeRefresh(delay: Bool = true) {
         nativeRefreshTask?.cancel()
-        nativeRefreshRevision += 1
         nativeRefreshDebouncing = delay
         nativeRefreshTask = Task { @MainActor [weak self] in
             if delay {
@@ -661,43 +684,67 @@ import UniformTypeIdentifiers
             }
             guard let self else { return }
             self.nativeRefreshDebouncing = false
-            guard !self.saveBlocked, self.nativeRoutingAvailable else { return }
+            guard self.unfinishedNativeRefresh != nil else { self.nativeRefreshTask = nil; return }
             if self.nativeSetupBusy { self.scheduleNativeRefresh(); return }
-            do { try await self.publishCurrentCatalog() }
-            catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-                return
-            }
-            if self.nativeSetupBusy { self.scheduleNativeRefresh(); return }
-            let queuedDisplays = self.pendingNativeAssignmentDisplays
-            self.pendingNativeAssignmentDisplays.removeAll()
-            let candidates = self.connectedIDs.filter { queuedDisplays.contains($0) }
-            let mirroredMode = resolvedDisplayMode(self.state.displayMode) == "mirrored"
-            let displays = self.state.nativeAssignmentRefreshDisplays(changed: candidates, connected: candidates, mirrored: mirroredMode)
-            let ids = self.pendingNativeEdits
-            self.pendingNativeEdits.subtract(ids)
-            let items = providerCatalog(from: self.state).items.filter { ids.contains($0.id) }
-            guard !displays.isEmpty || !items.isEmpty else { return }
-            let root = self.disk.root
             self.nativeSetupBusy = true
+            self.nativeRefreshPassesRemaining -= 1
             defer {
                 self.nativeSetupBusy = false
-                if !self.pendingNativeEdits.isEmpty || !self.pendingNativeAssignmentDisplays.isEmpty { self.scheduleNativeRefresh() }
-            }
-            do {
-                if !displays.isEmpty {
-                    let activeDisplays = self.state.nativeRestorationDisplays(connected: displays)
-                    let assignments = try self.savedNativeAssignments(for: activeDisplays)
-                    let mirrored = mirroredMode && Set(displays) == Set(self.connectedIDs)
-                    let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
-                    try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: displays, mirrored: mirrored, root: root, clearingUnassigned: true) }.value
-                    self.state.nativeCleanupDisplays.subtract(displays)
-                    self.rememberNativeAssignments(assignments, displays: displays)
+                self.nativeRefreshTask = nil
+                if let warning = self.unfinishedNativeRefresh {
+                    if self.nativeRefreshPassesRemaining > 0 { self.scheduleNativeRefresh() }
+                    else { self.error = warning }
                 }
-                try await Task.detached {
-                    for item in items { try NativeWallpaper.refresh(item, root: root) }
-                }.value
-            } catch { self.error = error.localizedDescription }
+            }
+            await self.refreshPendingNativeWork()
+        }
+    }
+    private func refreshPendingNativeWork() async {
+        nativeRefreshFailure = nil
+        guard !saveBlocked, nativeRoutingAvailable else {
+            nativeRefreshFailure = "Native wallpaper playback is unavailable."
+            return
+        }
+        do { try await publishCurrentCatalog() }
+        catch {
+            nativeRefreshFailure = "Could not publish the wallpaper catalog. \(error.localizedDescription)"
+            return
+        }
+
+        let connected = connectedIDs
+        let candidates = connected.filter { pendingNativeAssignmentDisplays.contains($0) }
+        let mirroredMode = resolvedDisplayMode(state.displayMode) == "mirrored"
+        let displays = state.nativeAssignmentRefreshDisplays(changed: candidates, connected: candidates, mirrored: mirroredMode)
+        let groups = mirroredMode ? [displays].filter { !$0.isEmpty } : displays.map { [$0] }
+        let edits = pendingNativeEdits
+        let items = providerCatalog(from: state).items.filter { edits[$0.id] != nil }
+        let root = disk.root
+
+        for group in groups {
+            do {
+                let activeDisplays = state.nativeRestorationDisplays(connected: group)
+                let assignments = try savedNativeAssignments(for: activeDisplays)
+                let mirrored = mirroredMode && Set(group) == Set(connected)
+                let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
+                try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: group, mirrored: mirrored, root: root, clearingUnassigned: true) }.value
+                if rememberNativeAssignments(assignments, displays: group, clearingUnassigned: true) {
+                    pendingNativeAssignmentDisplays.subtract(group)
+                } else if nativeRefreshFailure == nil {
+                    nativeRefreshFailure = error ?? "Could not save the updated display assignments."
+                }
+            } catch {
+                if nativeRefreshFailure == nil { nativeRefreshFailure = error.localizedDescription }
+            }
+        }
+        for item in items where pendingNativeEdits[item.id] == edits[item.id] {
+            do {
+                try await Task.detached { try NativeWallpaper.refresh(item, root: root) }.value
+                if pendingNativeEdits[item.id] == edits[item.id] {
+                    pendingNativeEdits.removeValue(forKey: item.id)
+                }
+            } catch {
+                if nativeRefreshFailure == nil { nativeRefreshFailure = error.localizedDescription }
+            }
         }
     }
     func favorite(_ w: Wallpaper) { var value = w; value.favorite.toggle(); edit(value) }
@@ -756,6 +803,7 @@ import UniformTypeIdentifiers
         scheduleNativeAssignmentRefresh(for: changed)
         // Retain the imported file so accidental removal never destroys the user's media.
         for id in ids {
+            pendingNativeEdits.removeValue(forKey: id)
             thumbnails.removeValue(forKey: id)
             disk.thumbnails.removeValue(forKey: id)
         }

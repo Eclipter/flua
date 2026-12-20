@@ -34,7 +34,33 @@ enum NativeWallpaper {
     }
 
     private static var applyCalls: [ApplyCall] = []
+    private static var refreshCalls: [ProviderCatalog.Item] = []
+    private static var applyFailures: [String: Int] = [:]
+    private static var refreshFailures: [String: Int] = [:]
     private static var cleanupRelease: DispatchSemaphore?
+    private static var pauseRefresh = false
+
+    static func injectFailures(applying: [String: Int] = [:], refreshing: [String: Int] = [:]) {
+        lock.lock()
+        defer { lock.unlock() }
+        applyFailures = applying
+        refreshFailures = refreshing
+    }
+
+    static func pauseNextRefresh() {
+        lock.lock()
+        defer { lock.unlock() }
+        pauseRefresh = true
+    }
+
+    static func takeRefreshCalls() -> [ProviderCatalog.Item] {
+        lock.lock()
+        defer {
+            refreshCalls.removeAll()
+            lock.unlock()
+        }
+        return refreshCalls
+    }
 
     static func pauseNextCleanup() -> DispatchSemaphore {
         lock.lock()
@@ -59,17 +85,30 @@ enum NativeWallpaper {
             desktopDisplays: Set(assignments.compactMap { $0.value.desktop == nil ? nil : $0.key }),
             lockScreenDisplays: Set(assignments.compactMap { $0.value.lockScreen == nil ? nil : $0.key }),
             mirrored: mirrored, clearingUnassigned: clearingUnassigned))
+        let failingDisplay = displays.first { applyFailures[$0, default: 0] > 0 }
+        if let failingDisplay { applyFailures[failingDisplay, default: 0] -= 1 }
         let release = clearingUnassigned ? cleanupRelease : nil
         if clearingUnassigned { cleanupRelease = nil }
         lock.unlock()
         release?.wait()
+        if let failingDisplay { throw NativeWallpaperError("Cannot apply wallpaper on \(failingDisplay).") }
     }
     static func stop(displays: [String], mirrored: Bool, root: URL) throws -> Bool { true }
     static func remove(root: URL) throws {}
     static func refresh(_ item: ProviderCatalog.Item, root: URL) throws {
-        lock.lock(); storedItem = item; lock.unlock()
-        started.signal()
-        release.wait()
+        lock.lock()
+        storedItem = item
+        refreshCalls.append(item)
+        let pause = pauseRefresh
+        pauseRefresh = false
+        let failing = refreshFailures[item.id, default: 0] > 0
+        if failing { refreshFailures[item.id, default: 0] -= 1 }
+        lock.unlock()
+        if pause {
+            started.signal()
+            release.wait()
+        }
+        if failing { throw NativeWallpaperError("Cannot refresh \(item.id).") }
         lock.lock(); storedCompleted = true; lock.unlock()
     }
 }

@@ -505,12 +505,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !terminationPending else { return .terminateCancel }
         terminationPending = true
         Task { @MainActor in
-            await AppContext.library.finishNativeWork()
+            if let warning = await AppContext.library.finishNativeWork() {
+                Self.unfinishedWallpaperAlert(warning).runModal()
+            }
             terminationReady = true
             sender.terminate(nil)
         }
         // Returning first lets a Quit requested inside a main-actor task finish that task.
         return .terminateCancel
+    }
+    @MainActor static func unfinishedWallpaperAlert(_ warning: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Wallpaper updates are unfinished"
+        alert.informativeText = warning
+        alert.addButton(withTitle: "Quit")
+        return alert
     }
     @objc private func menuItemChanged(_ notification: Notification) {
         if let menu = notification.object as? NSMenu { configureFullscreenShortcut(in: menu) }
