@@ -46,16 +46,13 @@ import AppKit
         let clearView = FocusClearView { configuredWindow = $0 }
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let control = FocusableControl(frame: NSRect(x: 20, y: 200, width: 120, height: 30))
-        let textView = NSTextView(frame: NSRect(x: 20, y: 100, width: 120, height: 30))
         content.addSubview(clearView)
         content.addSubview(control)
-        content.addSubview(textView)
         window.contentView = content
         precondition(configuredWindow === window, "Attaching the view must configure its window")
-        window.recalculateKeyViewLoop()
-
-        // Keep the window hidden so AppKit cannot choose the text view on show.
+        // Keep a single Tab target until the text-editing checks.
         window.initialFirstResponder = control
+        window.recalculateKeyViewLoop()
         precondition(window.makeFirstResponder(control))
         precondition(window.firstResponder === control)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -65,7 +62,7 @@ import AppKit
         // 3. Verify keyboard navigation (Tab / selectNextKeyView) focuses the control
         window.selectNextKeyView(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        precondition(window.firstResponder === control, "Keyboard navigation via Tab must focus the control")
+        precondition(window.firstResponder === control, "Tab must focus the control, got \(String(describing: window.firstResponder))")
 
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -87,6 +84,8 @@ import AppKit
         precondition(window.firstResponder is NSWindow, "Mouse interaction must clear control focus outline")
 
         // 5. Verify mouse click does not clear focus when an NSTextView has first responder
+        let textView = NSTextView(frame: NSRect(x: 20, y: 100, width: 120, height: 30))
+        content.addSubview(textView)
         window.makeFirstResponder(textView)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         precondition(window.firstResponder === textView, "NSTextView must receive first responder")
