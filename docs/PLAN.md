@@ -14,7 +14,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 ## Audit remediation batch (Flua 0.1.8)
 
 - **F06** Acknowledge native refresh work item by item after success. Retain failures for bounded retries and persist unfinished work or report it at Quit. Test recovery from catalog, assignment and edit failures.
-- **F07** Roll back failed preference saves and apply UI changes only after the save succeeds. Commit Undo Import as a single mutation and keep it available after failure. Test failed saves for blocked tags, Dock visibility and multi-item undo.
 - **F08** Stop accepting imports and package exports during Quit. Wait for active transfers to finish or cancel and clean up before exit. Test that interrupted transfers leave no uncommitted copies or staging files.
 - **F10** Track original catalog downloads separately from publisher credit. Deduplicate and repair only known originals, preserve edited variants and test libraries with legacy entries, missing files and both variants and originals.
 - **F12** Validate thumbnail origins before showing catalog cards and fetch images through the bounded HTTPS policy. Test that initial requests and redirects stay within the publisher’s allowed hosts.

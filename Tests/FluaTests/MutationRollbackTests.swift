@@ -4,6 +4,7 @@ import CoreGraphics
 import CoreVideo
 import Dispatch
 import AppKit
+import Combine
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -60,6 +61,67 @@ extension Bundle {
         try rejectManifestWrite(library, "playlist assignment") { library.startPlaylist("rollback") }
         try rejectManifestWrite(library, "playlist advancement") { library.advancePlaylists(force: true) }
         print("PASS: failed removal, playlist and assignment saves roll back in memory, preserve follow-up state, and reload consistently")
+
+        library.state.blockedTags = ["fixture-tag"]
+        precondition(library.save())
+        library.selection = "aurora"
+        library.importNotice = "Undo is available"
+        let selectedTag = normalizedTags(library.state.item("aurora")!.tags).first!
+        var publishedPreferences = 0
+        let observer = library.$state.dropFirst().sink { _ in publishedPreferences += 1 }
+        try rejectManifestWrite(library, "blocked tag addition") { library.blockTags(selectedTag) }
+        precondition(library.selection == "aurora" && library.importNotice == "Undo is available",
+                     "failed tag block changed selection or cleared the import notice")
+        try rejectManifestWrite(library, "blocked tag removal") { library.unblockTag("fixture-tag") }
+        try rejectManifestWrite(library, "theme") { library.setPreference(\.theme, to: "dark") }
+        try rejectManifestWrite(library, "fullscreen pause") { library.setPreference(\.pauseOnFullscreen, to: false) }
+
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        try rejectManifestWrite(library, "Dock visibility") { library.setHidesDockIcon(true) }
+        try rejectManifestWrite(library, "menu bar visibility") { library.setShowsMenuBar(false) }
+        precondition(app.activationPolicy() == policy, "failed preference save changed the activation policy")
+        precondition(publishedPreferences == 0, "failed preferences were published to the UI")
+        observer.cancel()
+        print("PASS: failed preference writes preserve published state, selection, import notice and Dock policy")
+
+        let fixtures = [root.appendingPathComponent("one.png"), root.appendingPathComponent("two.png")]
+        let image = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        for fixture in fixtures {
+            let destination = CGImageDestinationCreateWithURL(fixture as CFURL, UTType.png.identifier as CFString, 1, nil)!
+            CGImageDestinationAddImage(destination, image, nil)
+            precondition(CGImageDestinationFinalize(destination))
+        }
+        await library.importMedia(fixtures, playlistID: "rollback")?.value
+        let imported = library.lastImportIDs
+        let notice = library.importNotice
+        let selection = library.selection
+        precondition(imported.count == 2 && notice != nil)
+        let media = imported.map { library.disk.url(for: library.state.item($0)!)! }
+        for id in imported {
+            library.thumbnails[id] = NSImage(size: NSSize(width: 1, height: 1))
+            library.disk.thumbnails[id] = "preserve"
+        }
+        try rejectManifestWrite(library, "multi-item undo import") { library.undoImport() }
+        precondition(library.lastImportIDs == imported && library.importNotice == notice && library.selection == selection,
+                     "failed Undo Import discarded retry state or changed selection")
+        precondition(imported.allSatisfy { library.thumbnails[$0] != nil && library.disk.thumbnails[$0] == "preserve" },
+                     "failed Undo Import discarded thumbnails")
+        var saves = 0
+        library.onChange = { saves += 1 }
+        library.undoImport()
+        library.onChange = nil
+        precondition(saves == 1, "Undo Import must commit once for the whole batch")
+        precondition(library.lastImportIDs.isEmpty && library.importNotice == nil)
+        let saved = try library.disk.load()
+        for id in imported {
+            precondition(saved.item(id) == nil && saved.playlist("rollback")?.items.contains(id) == false)
+            precondition(library.thumbnails[id] == nil && library.disk.thumbnails[id] == nil)
+        }
+        precondition((fixtures + media).allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        print("PASS: failed multi-item Undo Import retains retry state, and retry removes all entries in one commit")
     }
 
     @MainActor

@@ -1558,8 +1558,7 @@ struct SettingsView: View {
     @EnvironmentObject var library: Library
     var opensBatterySettings = false
     private func addBlockedTags() {
-        library.blockTags(ui.blockedTagDraft)
-        ui.blockedTagDraft = ""
+        if library.blockTags(ui.blockedTagDraft) { ui.blockedTagDraft = "" }
     }
     var body: some View {
         ScrollViewReader { proxy in
@@ -1571,6 +1570,10 @@ struct SettingsView: View {
 
     private func batteryPauseBinding(_ setting: WritableKeyPath<LibraryState, Bool>) -> Binding<Bool> {
         Binding(get: { library.state[keyPath: setting] }, set: { library.setBatteryPause(setting, enabled: $0) })
+    }
+
+    private func preferenceBinding<Value>(_ key: WritableKeyPath<LibraryState, Value>) -> Binding<Value> {
+        Binding(get: { library.state[keyPath: key] }, set: { library.setPreference(key, to: $0) })
     }
 
     private func settingsNote(_ text: String) -> some View {
@@ -1597,10 +1600,7 @@ struct SettingsView: View {
     private var form: some View {
         Form {
             Section("Appearance") {
-                Picker("Theme", selection: Binding(
-                    get: { library.state.theme },
-                    set: { library.state.theme = $0; library.save() }
-                )) {
+                Picker("Theme", selection: preferenceBinding(\.theme)) {
                     Text("System").tag(String?.none)
                     Text("Light").tag(String?.some("light"))
                     Text("Dark").tag(String?.some("dark"))
@@ -1608,7 +1608,7 @@ struct SettingsView: View {
                 described("System follows the accent color in macOS Settings.") {
                     Picker("Accent color", selection: Binding(
                         get: { AppAccent(rawValue: library.state.accentColor ?? "") ?? .system },
-                        set: { library.state.accentColor = $0 == .system ? nil : $0.rawValue; library.save() }
+                        set: { library.setPreference(\.accentColor, to: $0 == .system ? nil : $0.rawValue) }
                     )) {
                         ForEach(AppAccent.allCases, id: \.self) { choice in
                             Label {
@@ -1623,7 +1623,7 @@ struct SettingsView: View {
             Section("Playback") {
                 describedToggle("Pause behind fullscreen apps",
                                 note: "Pauses animation only on the display showing the fullscreen app.",
-                                isOn: $library.state.pauseOnFullscreen)
+                                isOn: preferenceBinding(\.pauseOnFullscreen))
             }
             Section {
                 describedToggle("Pause whenever unplugged",
@@ -1633,14 +1633,15 @@ struct SettingsView: View {
                                 note: "Pauses animation while unplugged at or below your chosen battery percentage.",
                                 isOn: batteryPauseBinding(\.pauseOnLowBattery))
                 if library.state.pauseOnLowBattery {
-                    Picker("Pause on battery at or below", selection: Binding(get: { library.state.lowPowerThreshold }, set: { library.state.lowPowerThreshold = $0; library.settingChanged() })) {
+                    Picker("Pause on battery at or below", selection: preferenceBinding(\.lowPowerThreshold)) {
                         Text("10%").tag(10)
                         Text("20%").tag(20)
                         Text("30%").tag(30)
                         Text("50%").tag(50)
                     }.fluaMenuPicker()
                 }
-                Toggle("Pause in Low Power Mode", isOn: Binding(get: { library.state.pauseOnLowPower ?? false }, set: { library.state.pauseOnLowPower = $0; library.settingChanged() })).tint(library.accentOverride)
+                Toggle("Pause in Low Power Mode", isOn: Binding(get: { library.state.pauseOnLowPower ?? false },
+                    set: { library.setPreference(\.pauseOnLowPower, to: $0) })).tint(library.accentOverride)
             } header: {
                 Text("Battery")
             } footer: {
@@ -1676,7 +1677,7 @@ struct SettingsView: View {
                                 isOn: Binding(get: { library.state.hidesDockIcon }, set: { library.setHidesDockIcon($0) }))
                 .disabled(!library.state.showsMenuBar)
                 describedToggle("Show window on startup", note: "Shows the library window when Flua launches.",
-                                isOn: Binding(get: { library.state.showWindowOnStartup }, set: { library.state.showWindowOnStartup = $0; library.save() }))
+                                isOn: preferenceBinding(\.showWindowOnStartup))
                 describedToggle("Open at login", note: "Launches Flua automatically when you log in to your Mac.",
                                 isOn: Binding(get: { library.loginEnabled() }, set: { library.setLogin($0) }))
                 described("Flua stores its own copies of imported wallpapers here.") {
@@ -1731,7 +1732,6 @@ struct SettingsView: View {
             .toggleStyle(.switch)
             .buttonStyle(FluaGlassButtonStyle())
             .textFieldStyle(FluaGlassTextFieldStyle())
-            .onChange(of: library.state.pauseOnFullscreen) { _, _ in library.settingChanged() }
     }
 }
 

@@ -131,15 +131,16 @@ import UniformTypeIdentifiers
         section = "all"
     }
     func clearFilters() { filter = LibraryFilter(); query = ""; browseSort = "name" }
-    func blockTags(_ text: String) {
+    @discardableResult func blockTags(_ text: String) -> Bool {
+        guard commitStateMutation({ state in
+            state.blockedTags = normalizedTags((state.blockedTags + normalizedTags(text)).joined(separator: ","))
+        }) else { return false }
         importNotice = nil
-        state.blockedTags = normalizedTags((state.blockedTags + normalizedTags(text)).joined(separator: ","))
         clearBlockedSelection()
-        save()
+        return true
     }
     func unblockTag(_ tag: String) {
-        state.blockedTags.removeAll { normalizedTags($0) == normalizedTags(tag) }
-        save()
+        commitStateMutation { $0.blockedTags.removeAll { normalizedTags($0) == normalizedTags(tag) } }
     }
     private func clearBlockedSelection() {
         if let w = selected, state.isBlocked(w) { selection = nil }
@@ -207,10 +208,12 @@ import UniformTypeIdentifiers
         // Linked surfaces have no independent Lock Screen target.
         if linked && surface == .lockScreen { surface = .desktop }
     }
-    @discardableResult func save() -> Bool {
+    @discardableResult func save() -> Bool { save(nil) }
+    private func save(_ updated: LibraryState?) -> Bool {
         guard !saveBlocked else { error = LibraryError.invalidLibrary.localizedDescription; return false }
         do {
-            try disk.saveManifest(state)
+            try disk.saveManifest(updated ?? state)
+            if let updated { state = updated }
             publishCatalog()
         } catch {
             self.error = error.localizedDescription
@@ -220,14 +223,10 @@ import UniformTypeIdentifiers
         onChange?()
         return true
     }
-    @discardableResult private func commitStateMutation(_ mutation: () -> Void) -> Bool {
-        let previousState = state
-        mutation()
-        guard save() else {
-            state = previousState
-            return false
-        }
-        return true
+    @discardableResult private func commitStateMutation(_ mutation: (inout LibraryState) -> Void) -> Bool {
+        var updated = state
+        mutation(&updated)
+        return save(updated)
     }
     private func publishCatalog() {
         catalogRevision += 1
@@ -256,15 +255,17 @@ import UniformTypeIdentifiers
             if revision == catalogRevision && thumbnailPublicationTask == nil { return }
         }
     }
-    func settingChanged() { save() }
+    func setPreference<Value>(_ key: WritableKeyPath<LibraryState, Value>, to value: Value) {
+        commitStateMutation { $0[keyPath: key] = value }
+    }
     var showsBatteryPauseTip: Bool {
         batteryPower.hasInternalBattery && state.batteryPauseTip == .offered && !state.pauseOnBattery && !state.pauseOnLowBattery
     }
     func dismissBatteryPauseTip() {
-        commitStateMutation { state.batteryPauseTip = .dismissed }
+        commitStateMutation { $0.batteryPauseTip = .dismissed }
     }
     func setBatteryPause(_ setting: WritableKeyPath<LibraryState, Bool>, enabled: Bool) {
-        commitStateMutation {
+        commitStateMutation { state in
             state[keyPath: setting] = enabled
             if enabled { state.batteryPauseTip = .dismissed }
         }
@@ -290,7 +291,7 @@ import UniformTypeIdentifiers
         guard state.batteryPauseTip == nil, !state.pauseOnBattery, !state.pauseOnLowBattery,
               batteryPower.hasInternalBattery, let surface,
               assignments.keys.contains(where: { state.hasAnimatedWallpaper(on: $0, surface: surface) }) else { return }
-        commitStateMutation { state.batteryPauseTip = .offered }
+        commitStateMutation { $0.batteryPauseTip = .offered }
     }
     @MainActor func applySelected() {
         guard !nativeSetupBusy, hasTargets, let w = selected else { return }
@@ -417,7 +418,7 @@ import UniformTypeIdentifiers
         save()
     }
     func togglePlaylistPause() {
-        guard commitStateMutation({ state.paused.toggle() }) else { return }
+        guard commitStateMutation({ $0.paused.toggle() }) else { return }
         activity = state.paused ? "Playlists paused. Wallpapers keep playing." : "Playlists resumed."
     }
     private var nativeRoutingAvailable: Bool {
@@ -704,12 +705,12 @@ import UniformTypeIdentifiers
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let p = Playlist(name: trimmed)
-        guard commitStateMutation({ state.playlists.append(p) }) else { return }
+        guard commitStateMutation({ $0.playlists.append(p) }) else { return }
         section = "playlist:" + p.id
     }
     func updatePlaylist(_ id: String, interval: Double? = nil, shuffle: Bool? = nil) {
         guard let i = state.playlists.firstIndex(where: { $0.id == id }) else { return }
-        commitStateMutation {
+        commitStateMutation { state in
             if let interval { state.playlists[i].interval = interval }
             if let shuffle { state.playlists[i].shuffle = shuffle }
         }
@@ -718,12 +719,12 @@ import UniformTypeIdentifiers
         guard let source = state.playlist(id) else { return }
         let copy = Playlist(name: source.name + " Copy", items: source.items,
                             interval: source.interval, shuffle: source.shuffle)
-        guard commitStateMutation({ state.playlists.append(copy) }) else { return }
+        guard commitStateMutation({ $0.playlists.append(copy) }) else { return }
         section = "playlist:" + copy.id
     }
     func toggleInPlaylist(_ wallpaper: String, _ playlist: String) {
         guard let i = state.playlists.firstIndex(where: { $0.id == playlist }) else { return }
-        commitStateMutation {
+        commitStateMutation { state in
             if state.playlists[i].items.contains(wallpaper) { state.playlists[i].items.removeAll { $0 == wallpaper } }
             else { state.playlists[i].items.append(wallpaper) }
         }
@@ -732,26 +733,34 @@ import UniformTypeIdentifiers
         guard let p = state.playlists.firstIndex(where: { $0.id == playlist }), let index = state.playlists[p].items.firstIndex(of: wallpaper) else { return }
         let destination = index + delta
         guard state.playlists[p].items.indices.contains(destination) else { return }
-        commitStateMutation { state.playlists[p].items.swapAt(index, destination) }
+        commitStateMutation { $0.playlists[p].items.swapAt(index, destination) }
     }
     func deletePlaylist(_ id: String) {
-        guard commitStateMutation({ state.removePlaylist(id) }) else { return }
+        guard commitStateMutation({ $0.removePlaylist(id) }) else { return }
         section = "all"
     }
     func remove(_ w: Wallpaper) {
-        guard !nativeSetupBusy else { error = "Wait for the wallpaper operation to finish before removing wallpapers."; return }
+        _ = removeWallpapers([w.id])
+    }
+    private func removeWallpapers(_ ids: [String]) -> Bool {
+        guard !nativeSetupBusy else { error = "Wait for the wallpaper operation to finish before removing wallpapers."; return false }
+        guard !ids.isEmpty else { return true }
         let previousAssignments = state.displays
-        let previousState = state
-        state.remove(w.id)
-        let displayIDs = Set(previousAssignments.keys).union(state.displays.keys)
-        let changed = state.nativeAssignmentChanges(from: previousAssignments, displays: Array(displayIDs))
-        state.nativeCleanupDisplays.formUnion(changed.filter { state.nativePlayback[$0] == true })
-        guard save() else { state = previousState; return }
+        var changed: [String] = []
+        guard commitStateMutation({ state in
+            for id in ids { state.remove(id) }
+            let displayIDs = Set(previousAssignments.keys).union(state.displays.keys)
+            changed = state.nativeAssignmentChanges(from: previousAssignments, displays: Array(displayIDs))
+            state.nativeCleanupDisplays.formUnion(changed.filter { state.nativePlayback[$0] == true })
+        }) else { return false }
         scheduleNativeAssignmentRefresh(for: changed)
         // Retain the imported file so accidental removal never destroys the user's media.
-        thumbnails.removeValue(forKey: w.id)
-        disk.thumbnails.removeValue(forKey: w.id)
+        for id in ids {
+            thumbnails.removeValue(forKey: id)
+            disk.thumbnails.removeValue(forKey: id)
+        }
         selection = state.wallpapers.first(where: { !state.isBlocked($0) })?.id
+        return true
     }
     private weak var activeOpenPanel: NSOpenPanel?
 
@@ -1007,16 +1016,13 @@ import UniformTypeIdentifiers
         return task
     }
     func undoImport() {
-        guard !nativeSetupBusy else { error = "Wait for the wallpaper operation to finish before removing wallpapers."; return }
-        for id in lastImportIDs {
-            if let wallpaper = state.item(id) { remove(wallpaper) }
-        }
+        guard removeWallpapers(lastImportIDs.filter({ state.item($0) != nil })) else { return }
         lastImportIDs = []
         importNotice = nil
     }
     func addToPlaylist(_ ids: Set<String>, playlistID: String) {
         guard let index = state.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
-        commitStateMutation {
+        commitStateMutation { state in
             for wallpaper in state.wallpapers where ids.contains(wallpaper.id) && !state.playlists[index].items.contains(wallpaper.id) {
                 state.playlists[index].items.append(wallpaper.id)
             }
@@ -1094,15 +1100,13 @@ import UniformTypeIdentifiers
         }
     }
     func setShowsMenuBar(_ shown: Bool) {
-        guard shown != state.showsMenuBar else { return }
-        state.setShowsMenuBar(shown)
-        save()
+        guard shown != state.showsMenuBar,
+              commitStateMutation({ $0.setShowsMenuBar(shown) }) else { return }
         applyPresence()
     }
     func setHidesDockIcon(_ hidden: Bool) {
-        guard state.showsMenuBar, hidden != state.hidesDockIcon else { return }
-        state.setHidesDockIcon(hidden)
-        save()
+        guard state.showsMenuBar, hidden != state.hidesDockIcon,
+              commitStateMutation({ $0.setHidesDockIcon(hidden) }) else { return }
         applyPresence()
     }
     func applyPresence() {
