@@ -42,6 +42,8 @@ Run in Terminal to install the latest release:
 curl -fsSL https://raw.githubusercontent.com/Eclipter/flua/main/install.sh | bash
 ```
 
+If the installer reports that the copy of Flua at the destination is running, quit that copy and run the command again.
+
 Flua includes Sparkle in every app build and checks for updates automatically. Choose **Check for Updates…** after Settings in the menu bar dropdown or in **Settings → About** to check now. Manual checks show a prompt before installing an update. Open **Settings → Updates** to turn off checks or opt into automatic installation when Flua quits. If your version has no Updates section, run the installer once to switch to an updater-enabled release.
 
 ## • Building from source •

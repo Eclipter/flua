@@ -180,13 +180,19 @@ if ! codesign --verify --deep --strict "$STAGED_APP"; then
     exit 1
 fi
 
-if pgrep -xq "Flua" 2>/dev/null; then
-    info "Closing running Flua instance..."
-    killall Flua 2>/dev/null || true
-    sleep 1
-fi
-
 if [ -e "$TARGET_APP" ]; then
+    TARGET_EXECUTABLE="${TARGET_APP}/Contents/MacOS/Flua"
+    if [ -f "$TARGET_EXECUTABLE" ]; then
+        # lsof returns 1 for an empty result as well as for errors.
+        if /usr/sbin/lsof -nP -a -d txt -- "$TARGET_EXECUTABLE" > /dev/null 2> "${TMP_DIR}/lsof-errors"; then
+            error "${TARGET_APP} is running. Quit this copy of Flua and rerun the installer."
+            exit 1
+        elif [ "$?" -ne 1 ] || [ -s "${TMP_DIR}/lsof-errors" ]; then
+            cat "${TMP_DIR}/lsof-errors" >&2
+            error "Could not check whether ${TARGET_APP} is running. Installation stopped."
+            exit 1
+        fi
+    fi
     mv "$TARGET_APP" "${STAGE_DIR}/previous.app"
 fi
 

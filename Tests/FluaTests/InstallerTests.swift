@@ -136,10 +136,10 @@ import Foundation
         validEnv["FLUA_DOWNLOAD_URL"] = "file://\(validZipURL.path)"
         validEnv["PATH"] = "\(mockBinDir.path):\(validEnv["PATH"] ?? "")"
         let mockPgrep = mockBinDir.appendingPathComponent("pgrep")
-        try "#!/bin/sh\nexit 1\n".write(to: mockPgrep, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\nexit \"${FLUA_TEST_PGREP_STATUS:-1}\"\n".write(to: mockPgrep, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockPgrep.path)
         let mockKillall = mockBinDir.appendingPathComponent("killall")
-        try "#!/bin/sh\necho 'Unexpected killall call' >&2\nexit 1\n".write(to: mockKillall, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\necho 'Unexpected killall call'\nexit 1\n".write(to: mockKillall, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockKillall.path)
         let mockCodesign = mockBinDir.appendingPathComponent("codesign")
         try "#!/bin/sh\nexit \"${FLUA_TEST_CODESIGN_STATUS:-0}\"\n".write(to: mockCodesign, atomically: true, encoding: .utf8)
@@ -276,9 +276,23 @@ import Foundation
         try xattrSet.run()
         xattrSet.waitUntilExit()
 
-        // Re-run installer: it should update existing installation and clear quarantine
-        let updateRun = runScript(scriptURL: installScriptURL, arguments: ["--dir", targetAppsDir.path], environment: validEnv)
+        let fixtureSource = tempBase.appendingPathComponent("InstallerFixture.c")
+        let fixtureBinary = tempBase.appendingPathComponent("installer-fixture")
+        try "#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n".write(to: fixtureSource, atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compiler.arguments = [fixtureSource.path, "-o", fixtureBinary.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        precondition(compiler.terminationStatus == 0, "Compiling the installer fixture failed")
+
+        // A running copy in a different directory must not block an update.
+        validEnv["FLUA_TEST_PGREP_STATUS"] = "0"
+        let (updateRun, unrelatedRunning) = try withRunningFixture(fixtureBinary, at: mockBinary) {
+            runScript(scriptURL: installScriptURL, arguments: ["--dir", targetAppsDir.path], environment: validEnv)
+        }
         precondition(updateRun.status == 0, "Update installation failed: \(updateRun.stderr)")
+        precondition(unrelatedRunning && !updateRun.stdout.contains("Unexpected killall call"), "Update tried to stop an unrelated Flua copy")
         precondition(!FileManager.default.fileExists(atPath: oldMarker.path), "Successful update retained files from the previous installation")
         precondition((try? FileManager.default.contentsOfDirectory(atPath: targetAppsDir.path)) == ["Flua.app"], "Successful update left staging files behind")
 
@@ -291,7 +305,41 @@ import Foundation
         xattrCheck.waitUntilExit()
         precondition(xattrCheck.terminationStatus != 0, "Quarantine attribute should have been removed")
 
-        print("PASS: installer validates prerequisites and downloaded apps, preserves the installed app after validation or replacement failure, strips quarantine, and cleans up staging directories")
+        // Accessing the running target through a directory alias must still block replacement.
+        let aliasDir = tempBase.appendingPathComponent("Applications Alias")
+        try FileManager.default.createSymbolicLink(at: aliasDir, withDestinationURL: targetAppsDir)
+        try "running installation".write(to: oldMarker, atomically: true, encoding: .utf8)
+        let (blockedRun, targetRunning) = try withRunningFixture(fixtureBinary, at: installedBin) {
+            runScript(scriptURL: installScriptURL, arguments: ["--dir", aliasDir.path], environment: validEnv)
+        }
+        precondition(blockedRun.status != 0, "A running target must block replacement")
+        precondition(blockedRun.stderr.contains("Quit") && blockedRun.stderr.contains(aliasDir.appendingPathComponent("Flua.app").path), "Error must identify the running target and ask the user to quit it")
+        precondition(targetRunning && !blockedRun.stdout.contains("Unexpected killall call"), "Installer tried to stop the running target")
+        precondition(FileManager.default.fileExists(atPath: oldMarker.path), "Installer replaced the running target")
+        precondition((try? FileManager.default.contentsOfDirectory(atPath: targetAppsDir.path)) == ["Flua.app"], "Blocked replacement left staging files behind")
+
+        let retryRun = runScript(scriptURL: installScriptURL, arguments: ["--dir", aliasDir.path], environment: validEnv)
+        precondition(retryRun.status == 0, "Retry after the target quit failed: \(retryRun.stderr)")
+        precondition(!FileManager.default.fileExists(atPath: oldMarker.path), "Retry did not replace the old application")
+
+        print("PASS: installer validates downloads, preserves running targets and failed replacements, updates alongside unrelated running copies, strips quarantine, and cleans up staging directories")
+    }
+
+    static func withRunningFixture(_ fixture: URL, at executableURL: URL, run: () -> ScriptResult) throws -> (ScriptResult, Bool) {
+        // A distinct executable name keeps the fixture out of Flua's GUI test checks.
+        let fixtureCopy = executableURL.deletingLastPathComponent().appendingPathComponent(fixture.lastPathComponent)
+        try FileManager.default.copyItem(at: fixture, to: fixtureCopy)
+        try FileManager.default.removeItem(at: executableURL)
+        try FileManager.default.createSymbolicLink(atPath: executableURL.path, withDestinationPath: fixtureCopy.lastPathComponent)
+        let process = Process()
+        process.executableURL = fixtureCopy
+        try process.run()
+        defer {
+            if process.isRunning { process.terminate() }
+            process.waitUntilExit()
+        }
+        let result = run()
+        return (result, process.isRunning)
     }
 
     struct ScriptResult {
