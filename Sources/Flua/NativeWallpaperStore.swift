@@ -531,23 +531,8 @@ enum NativeWallpaperStore {
         return try PropertyListSerialization.data(fromPropertyList: refreshed, format: .binary, options: 0)
     }
 
-    static func refreshMatches(_ expected: Data, in actual: Data, provider: String) -> Bool {
-        guard let expected = try? decode(expected), let actual = try? decode(actual) else { return false }
-        func check(_ expected: Any, _ actual: Any?) -> Bool {
-            if let dictionary = expected as? [String: Any] {
-                guard let actual = actual as? [String: Any] else { return false }
-                if dictionary["Provider"] as? String == provider {
-                    return NSDictionary(dictionary: dictionary).isEqual(to: actual)
-                }
-                return dictionary.allSatisfy { check($0.value, actual[$0.key]) }
-            }
-            if let values = expected as? [Any] {
-                guard let actual = actual as? [Any], values.count == actual.count else { return false }
-                return zip(values, actual).allSatisfy { check($0.0, $0.1) }
-            }
-            return true
-        }
-        return check(expected, actual)
+    static func refreshMatches(_ expected: Data, in actual: Data) -> Bool {
+        storesMatch(expected, actual)
     }
 
     static func containsProvider(_ provider: String, in data: Data) throws -> Bool {

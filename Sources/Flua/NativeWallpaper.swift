@@ -178,7 +178,7 @@ enum NativeWallpaper {
         let current = try Data(contentsOf: store)
         guard try NativeWallpaperStore.refreshing(replacement, provider: identifier, in: current) != current else { return }
         try updateStore(root: root, transform: { try NativeWallpaperStore.refreshing(replacement, provider: identifier, in: $0) },
-                        verify: { actual, expected in NativeWallpaperStore.refreshMatches(expected, in: actual, provider: identifier) })
+                        verify: { actual, expected in NativeWallpaperStore.refreshMatches(expected, in: actual) })
     }
     static func remove(root: URL) throws {
         guard available else { throw NativeWallpaperError(explanation) }

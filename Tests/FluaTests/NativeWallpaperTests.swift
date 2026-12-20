@@ -811,8 +811,8 @@ import Foundation
         let replacement = try NativeWallpaperStore.choice(item, root: root, provider: "local.flua.desktop.wallpaper")
         let refreshed = try NativeWallpaperStore.refreshing(replacement, provider: "local.flua.desktop.wallpaper", in: updated)
         precondition(refreshed != updated)
-        precondition(NativeWallpaperStore.refreshMatches(refreshed, in: refreshed, provider: "local.flua.desktop.wallpaper"))
-        precondition(!NativeWallpaperStore.refreshMatches(refreshed, in: updated, provider: "local.flua.desktop.wallpaper"))
+        precondition(NativeWallpaperStore.refreshMatches(refreshed, in: refreshed))
+        precondition(!NativeWallpaperStore.refreshMatches(refreshed, in: updated))
         let refreshedStore = try PropertyListSerialization.propertyList(from: refreshed, format: nil) as! [String: Any]
         let refreshedDefault = refreshedStore["SystemDefault"] as! [String: Any]
         let refreshedDesktop = refreshedDefault["Desktop"] as! [String: Any]
@@ -822,6 +822,34 @@ import Foundation
         precondition(refreshedConfig["speed"] as? Double == 0.75 && refreshedConfig["dimming"] as? Double == 0.6)
         precondition(refreshedConfig["still"] as? Double == 1.25 && refreshedConfig["trim"] == nil)
         precondition(refreshedConfig["modes"] as? [String: String] == configuration["modes"] as? [String: String])
+
+        let systemChoice: [String: Any] = ["Provider": "com.apple.wallpaper", "Configuration": Data([1])]
+        let initialDate = Date(timeIntervalSince1970: 100)
+        func refreshVerificationFixture(_ foreign: [String: Any], shuffle: String? = "$null",
+                                        timestamp: Date = initialDate) throws -> Data {
+            var content: [String: Any] = ["Choices": [refreshedChoice, foreign]]
+            content["Shuffle"] = shuffle
+            return try encode(["SystemDefault": ["Type": "desktop", "Desktop": [
+                "Content": content, "LastSet": timestamp, "LastUse": timestamp
+            ]]])
+        }
+        let expectedRefresh = try refreshVerificationFixture(systemChoice)
+        let hostTimestamps = try refreshVerificationFixture(systemChoice, timestamp: initialDate.addingTimeInterval(1))
+        precondition(NativeWallpaperStore.refreshMatches(expectedRefresh, in: hostTimestamps), "Host timestamp changes are allowed")
+        let unexpectedChanges: [(String, Any?)] = [
+            ("Provider", "com.apple.other-provider"), ("Configuration", Data([2])),
+            ("Configuration", nil), ("Unrelated", true)
+        ]
+        for (field, replacement) in unexpectedChanges {
+            var changedChoice = systemChoice
+            changedChoice[field] = replacement
+            let changedStore = try refreshVerificationFixture(changedChoice)
+            precondition(!NativeWallpaperStore.refreshMatches(expectedRefresh, in: changedStore), "Unexpected refresh change: \(field)")
+        }
+        let missingShuffle = try refreshVerificationFixture(systemChoice, shuffle: nil)
+        precondition(!NativeWallpaperStore.refreshMatches(expectedRefresh, in: missingShuffle), "Missing scalar metadata must fail refresh verification")
+        print("PASS: native refresh verification allows host timestamp changes and rejects changed or missing protected values")
+
         var richPair = paired
         var richPairConfiguration = pairedConfiguration
         var richPairSurfaces = pairedSurfaces
@@ -990,7 +1018,7 @@ import Foundation
         let refreshedPerStore = try PropertyListSerialization.propertyList(from: refreshedPerDisplay, format: nil) as! [String: Any]
         precondition(refreshedPerStore["AllSpacesAndDisplays"] as? String == "$null")
         precondition(refreshedPerDisplay != perDisplay)
-        precondition(NativeWallpaperStore.refreshMatches(refreshedPerDisplay, in: refreshedPerDisplay, provider: "test"))
+        precondition(NativeWallpaperStore.refreshMatches(refreshedPerDisplay, in: refreshedPerDisplay))
         let reapplied = try NativeWallpaperStore.applying(resolved, mirrored: false, to: perDisplay)
         precondition(NativeWallpaperStore.matches(resolved, mirrored: false, in: reapplied))
         let replacementAssignments = ["A": NativeWallpaperStore.Assignment(desktop: resolved["B"]!.desktop)]
