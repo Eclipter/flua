@@ -64,7 +64,7 @@ Verified on arm64 macOS 27.0.1, build 26A434, with the macOS 27 SDK. Deployment 
 
 Request and snapshot inspection adapters are compiled only into standalone test binaries.
 
-The build script writes the bundle and test results under `Sources/WallpaperExtension/Built/` by default. Sources and the bundled thumbnail are original Flua material.
+The build script writes the bundle and test results under `Sources/WallpaperExtension/Built/` by default. It assembles a fresh bundle for each run and replaces the previous bundle after validation and any requested tests pass. Sources and the bundled thumbnail are original Flua material.
 
 `media-self-test` also acquires and invalidates an image choice, then creates a fresh provider instance and gives it the same descriptor with a newly created file wrapper. It verifies rendering and unchanged descriptor data. This checks provider reacquisition logic in-process; it does not test WallpaperAgent process relaunch or revocation of a live sandbox token.
 

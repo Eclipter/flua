@@ -21,7 +21,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 - **F10** Track original catalog downloads separately from publisher credit. Deduplicate and repair only known originals, preserve edited variants and test libraries with legacy entries, missing files and both variants and originals.
 - **F12** Validate thumbnail origins before showing catalog cards and fetch images through the bounded HTTPS policy. Test that initial requests and redirects stay within the publisher’s allowed hosts.
 - **F13** Skip scheduled native Apply when the wallpaper and mode stay the same. Preserve playlist timing and manual reapply, and test repeated advancement with one eligible item.
-- **F14** Assemble app and extension release bundles in fresh, build-owned directories and replace outputs after validation. Test that obsolete files from prior or failed builds stay out of the archive.
 - **F15** Compare protected native store values during refresh verification and allow only expected system rewrites. Test that changed provider IDs, changed configuration values and missing fields fail verification.
 - **F16** Keep lint and add a compatible Apple Silicon macOS CI job for `make test`, `make build` and `make wallpaper-test`. Record those checks locally before release until a suitable runner is available.
 - **F17** Apply fit, speed and dimming drafts by wallpaper ID in a single pass. Test zero, one and several drafts in a large library and check that other fields are preserved.

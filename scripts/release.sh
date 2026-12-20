@@ -10,6 +10,7 @@ backup=$(mktemp -d)
 cp Resources/Info.plist "$backup/app.plist"
 cp Sources/WallpaperExtension/Info.plist "$backup/extension.plist"
 archive_dir=''
+release_build=''
 publishing=0
 released=0
 cleanup() {
@@ -30,6 +31,9 @@ cleanup() {
     rm -rf "$backup"
     if [[ -n "$archive_dir" ]]; then
         rm -rf "$archive_dir"
+    fi
+    if [[ -n "$release_build" ]]; then
+        rm -rf "$release_build"
     fi
     return "$result"
 }
@@ -66,23 +70,26 @@ for path, data in zip(paths, updated):
 print(next_version)
 PY
 )
-env -u FLUA_APP_PATH \
-    -u FLUA_CATALOG_PATH \
+mkdir -p build dist
+release_build=$(mktemp -d "$PWD/build/.flua-release-build.XXXXXX")
+release_app="$release_build/Flua.app"
+env -u FLUA_CATALOG_PATH \
     -u FLUA_WALLPAPER_IDENTIFIER \
+    FLUA_APP_PATH="$release_app" \
+    FLUA_SWIFT_SCRATCH_PATH="$release_build/swift" \
     make build
-mkdir -p dist
 archive_dir=$(mktemp -d "$PWD/dist/.release.XXXXXX")
-codesign --verify --deep --strict build/Flua.app
-ditto -c -k --sequesterRsrc --keepParent build/Flua.app "$archive_dir/Flua.zip"
+codesign --verify --deep --strict "$release_app"
+ditto -c -k --sequesterRsrc --keepParent "$release_app" "$archive_dir/Flua.zip"
 sparkle=$(./scripts/sparkle.sh)
 public_key=$("$sparkle/bin/generate_keys" --account local.flua.desktop -p)
-python3 - "$public_key" <<'PY'
+python3 - "$public_key" "$release_app/Contents/Info.plist" <<'PY'
 import plistlib
 import sys
 from pathlib import Path
 
 expected = ''.join(sys.argv[1].split())
-metadata = plistlib.loads(Path('build/Flua.app/Contents/Info.plist').read_bytes())
+metadata = plistlib.loads(Path(sys.argv[2]).read_bytes())
 actual = metadata.get('SUPublicEDKey', '')
 if (not expected or actual != expected
         or metadata.get('SURequireSignedFeed') is not True
@@ -128,5 +135,6 @@ done
 publishing=1
 mv -f "$archive_dir/Flua.zip" dist/Flua.zip
 mv -f "$archive_dir/appcast.xml" dist/appcast.xml
+python3 scripts/publish-build-output.py "$release_app" "$PWD/build/Flua.app"
 released=1
 print "Release $version: $PWD/dist/Flua.zip and $PWD/dist/appcast.xml"

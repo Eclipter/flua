@@ -9,15 +9,16 @@ import zipfile
 
 source = Path(__file__).resolve().parents[2]
 version_paths = ('Resources/Info.plist', 'Sources/WallpaperExtension/Info.plist')
-failures = ('build', 'codesign', 'ditto', 'keys', 'wrong-key', 'appcast', 'verify', 'publish', 'mismatch', 'invalid')
+failures = ('build', 'codesign', 'ditto', 'keys', 'wrong-key', 'appcast', 'verify',
+            'publish', 'destination', 'mismatch', 'invalid')
 
 for failure in ('success', *failures):
     with tempfile.TemporaryDirectory(prefix='flua-release-tests-') as temporary:
         root = Path(temporary)
         (root / 'scripts').mkdir()
         (root / 'Makefile').write_text('.PHONY: release build\nrelease:\n\t@./scripts/release.sh\nbuild:\n\t@./scripts/build.sh\n')
-        shutil.copy2(source / 'scripts/release.sh', root / 'scripts/release.sh')
-        for relative in version_paths:
+        for relative in (*version_paths, 'scripts/release.sh', 'scripts/build.sh',
+                         'scripts/publish-build-output.py', 'Sources/WallpaperExtension/build-and-test.sh'):
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / relative, path)
@@ -33,59 +34,90 @@ for failure in ('success', *failures):
                 path.write_bytes(plistlib.dumps(metadata))
         originals = {relative: (root / relative).read_bytes() for relative in version_paths}
         original_info = plistlib.loads(originals[version_paths[0]])
-        (root / 'scripts/build.sh').write_text('''#!/usr/bin/env python3
-import os
-from pathlib import Path
-import plistlib
-import shutil
-
-assert all(key not in os.environ for key in (
-    'FLUA_APP_PATH', 'FLUA_CATALOG_PATH', 'FLUA_WALLPAPER_IDENTIFIER'))
-Path('build-called').touch()
-if os.environ['FLUA_RELEASE_TEST_FAIL'] == 'build':
-    raise SystemExit(1)
-for source, target in (
-    ('Resources/Info.plist', 'build/Flua.app/Contents/Info.plist'),
-    ('Sources/WallpaperExtension/Info.plist',
-     'build/Flua.app/Contents/Extensions/FluaWallpaperExtension.appex/Contents/Info.plist'),
-):
-    Path(target).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
-app_info = Path('build/Flua.app/Contents/Info.plist')
-metadata = plistlib.loads(app_info.read_bytes())
-metadata['SUPublicEDKey'] = 'test-public-key'
-metadata['SUFeedURL'] = 'https://github.com/Eclipter/flua/releases/latest/download/appcast.xml'
-metadata['SURequireSignedFeed'] = True
-metadata['SUVerifyUpdateBeforeExtraction'] = True
-app_info.write_bytes(plistlib.dumps(metadata))
-''')
-        (root / 'scripts/build.sh').chmod(0o755)
+        (root / 'Resources/AppIcon.icns').touch()
+        (root / 'Sources/WallpaperExtension/PrototypeThumbnail.png').touch()
+        (root / 'Sources/WallpaperExtension/verify-entrypoint.sh').write_text('test -f "$1"\n')
+        scene_assets = root / 'Sources/Flua/SceneAssets'
+        scene_assets.mkdir(parents=True)
+        (scene_assets / 'current.png').touch()
+        (root / 'Resources/Updates.plist').write_bytes(plistlib.dumps({
+            'SUPublicEDKey': 'test-public-key',
+            'SUFeedURL': 'https://github.com/Eclipter/flua/releases/latest/download/appcast.xml',
+            'SURequireSignedFeed': True,
+            'SUVerifyUpdateBeforeExtraction': True,
+        }))
         fake_bin = root / 'bin'
         fake_bin.mkdir()
-        for tool in ('codesign', 'ditto'):
-            executable = fake_bin / tool
-            executable.write_text('''#!/usr/bin/env python3
+        (fake_bin / 'swift').write_text('''#!/usr/bin/env python3
 import os
 from pathlib import Path
 import sys
-import zipfile
 
-stage = Path(sys.argv[0]).name
-if os.environ['FLUA_RELEASE_TEST_FAIL'] == stage:
-    if stage == 'ditto':
-        Path(sys.argv[-1]).write_bytes(b'incomplete archive')
+assert all(key not in os.environ for key in (
+    'FLUA_CATALOG_PATH', 'FLUA_WALLPAPER_IDENTIFIER'))
+scratch = Path(sys.argv[sys.argv.index('--scratch-path') + 1])
+if os.environ.get('FLUA_SWIFT_SCRATCH_PATH'):
+    app = os.environ['FLUA_APP_PATH']
+    assert Path(app).name == 'Flua.app'
+    assert Path(app).parent == scratch.parent
+    assert scratch.parent.parent == Path.cwd() / 'build'
+    if '--show-bin-path' not in sys.argv:
+        assert not scratch.exists(), 'release must use a fresh SwiftPM scratch directory'
+else:
+    assert scratch == Path('.build/updates')
+Path('build-called').touch()
+if os.environ['FLUA_RELEASE_TEST_FAIL'] == 'build':
     raise SystemExit(1)
-if stage == 'ditto':
-    app = Path(sys.argv[-2])
-    with zipfile.ZipFile(sys.argv[-1], 'w') as archive:
-        for path in app.rglob('*'):
-            if path.is_file():
-                archive.write(path, path.relative_to(app.parent))
+products = scratch / 'products'
+bundle = products / 'Flua_Flua.bundle'
+bundle.mkdir(parents=True, exist_ok=True)
+(products / 'Flua').touch()
+(bundle / 'current-resource.txt').touch()
+if '--show-bin-path' in sys.argv:
+    print(products.resolve())
 ''')
+        (fake_bin / 'xcrun').write_text('''#!/usr/bin/env python3
+from pathlib import Path
+import sys
+
+output = Path(sys.argv[sys.argv.index('-o') + 1])
+output.touch()
+if output.name == 'generate-fixtures':
+    output.write_text('#!/bin/sh\\ntouch "$1/FluaMotion.mov" "$1/FluaStill.png"\\n')
+    output.chmod(0o755)
+''')
+        (fake_bin / 'codesign').write_text('''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+
+failure = os.environ['FLUA_RELEASE_TEST_FAIL']
+target = Path(sys.argv[-1])
+if '--verify' in sys.argv:
+    if failure == 'codesign' and target.name == 'Flua.app' and not target.parent.name.startswith('.flua-app.'):
+        raise SystemExit(1)
+    if ((failure == 'app-build' and target.name == 'Flua.app')
+            or (failure == 'extension-build' and target.suffix == '.appex')):
+        (target / 'Contents/Resources/failed-build.txt').touch()
+        raise SystemExit(1)
+''')
+        (fake_bin / 'ditto').write_text('''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+
+if os.environ['FLUA_RELEASE_TEST_FAIL'] == 'ditto' and '-c' in sys.argv:
+    Path(sys.argv[-1]).write_bytes(b'incomplete archive')
+    raise SystemExit(1)
+os.execv('/usr/bin/ditto', sys.argv)
+''')
+        for executable in fake_bin.iterdir():
             executable.chmod(0o755)
         sparkle = root / 'sparkle'
         sparkle_bin = sparkle / 'bin'
         sparkle_bin.mkdir(parents=True)
+        (sparkle / 'Sparkle.framework').mkdir()
+        (sparkle / 'LICENSE').touch()
         (root / 'scripts/sparkle.sh').write_text(f'#!/bin/sh\nprintf "%s\\n" "{sparkle}"\n')
         (root / 'scripts/sparkle.sh').chmod(0o755)
         (sparkle_bin / 'generate_keys').write_text('''#!/usr/bin/env python3
@@ -146,21 +178,87 @@ os.execv('/bin/mv', sys.argv)
         originals_assets = (archive.read_bytes(), feed.read_bytes())
         environment = dict(os.environ, PATH=f'{fake_bin}:{os.environ["PATH"]}',
                            FLUA_APP_PATH='/invalid/test-app', FLUA_CATALOG_PATH='/invalid/test-catalog',
-                           FLUA_WALLPAPER_IDENTIFIER='invalid.test.provider', FLUA_RELEASE_TEST_FAIL=failure)
+                           FLUA_WALLPAPER_IDENTIFIER='invalid.test.provider',
+                           FLUA_SWIFT_SCRATCH_PATH='/invalid/test-swift', FLUA_RELEASE_TEST_FAIL=failure)
+        built_app = root / 'build/Flua.app'
+        (built_app / 'Contents').mkdir(parents=True)
+        built_info = built_app / 'Contents/Info.plist'
+        original_built_info = (plistlib.dumps(dict(original_info, CFBundleIdentifier='example.other'))
+                               if failure == 'destination' else originals[version_paths[0]])
+        built_info.write_bytes(original_built_info)
+        previous_app = built_app / 'previous-app.txt'
+        previous_app.touch()
         if failure == 'success':
             build_environment = {key: value for key, value in environment.items() if key not in (
-                'FLUA_APP_PATH', 'FLUA_CATALOG_PATH', 'FLUA_WALLPAPER_IDENTIFIER')}
+                'FLUA_APP_PATH', 'FLUA_CATALOG_PATH', 'FLUA_WALLPAPER_IDENTIFIER', 'FLUA_SWIFT_SCRATCH_PATH')}
             subprocess.run(['make', 'build'], cwd=root, env=build_environment, check=True)
+            assert not previous_app.exists(), 'build retained files from the old app bundle'
             assert all((root / relative).read_bytes() == data for relative, data in originals.items())
             assert (archive.read_bytes(), feed.read_bytes()) == originals_assets
+
+            previous_app.touch()
+            cached_bundle = root / '.build/updates/products/Flua_Flua.bundle'
+            (cached_bundle / 'obsolete-swiftpm.txt').touch()
+            extension_name = 'FluaWallpaperExtension.appex'
+            old_extension = root / 'build/wallpaper' / extension_name / 'Contents/Resources'
+            old_extension.mkdir(parents=True)
+            (old_extension / 'obsolete-shared-extension.txt').touch()
+            extension_output = root / 'standalone'
+            extension_resources = extension_output / extension_name / 'Contents/Resources'
+            extension_resources.mkdir(parents=True)
+            (extension_resources.parent / 'Info.plist').write_bytes(originals[version_paths[1]])
+            obsolete_extension = extension_resources / 'obsolete-extension.txt'
+            obsolete_extension.touch()
+            extension_command = ['sh', 'Sources/WallpaperExtension/build-and-test.sh',
+                                 str(extension_output), '--build-only']
+            failed_extension = subprocess.run(extension_command, cwd=root, capture_output=True, text=True,
+                                              env=dict(build_environment, FLUA_RELEASE_TEST_FAIL='extension-build'))
+            assert failed_extension.returncode != 0, failed_extension.stdout + failed_extension.stderr
+            assert obsolete_extension.exists()
+            assert not (extension_resources / 'failed-build.txt').exists()
+            assert not list(extension_output.glob('.flua-wallpaper.*'))
+            subprocess.run(extension_command, cwd=root, env=build_environment, check=True)
+            assert not obsolete_extension.exists(), 'build retained files from the old extension bundle'
+            assert (extension_resources / 'SceneAssets/current.png').exists()
+
+            failed_build = subprocess.run(['make', 'build'], cwd=root, capture_output=True, text=True,
+                                          env=dict(build_environment, FLUA_RELEASE_TEST_FAIL='app-build'))
+            assert failed_build.returncode != 0, failed_build.stdout + failed_build.stderr
+            assert previous_app.exists()
+            assert not (built_app / 'Contents/Resources/failed-build.txt').exists()
+            assert not list(built_app.parent.glob('.flua-app.*'))
+
+            unrelated_bundle = root / 'Other.app'
+            (unrelated_bundle / 'Contents').mkdir(parents=True)
+            unrelated_info = dict(original_info, CFBundleIdentifier='example.other')
+            unrelated_plist = unrelated_bundle / 'Contents/Info.plist'
+            unrelated_plist.write_bytes(plistlib.dumps(unrelated_info))
+            symlink = root / 'Alias.app'
+            symlink.symlink_to(built_app)
+            unrelated_file = root / 'RegularFile.app'
+            unrelated_file.touch()
+            for target in (unrelated_bundle, symlink, unrelated_file):
+                blocked_build = subprocess.run(['make', 'build'], cwd=root, capture_output=True, text=True,
+                                               env=dict(build_environment, FLUA_APP_PATH=str(target)))
+                assert blocked_build.returncode != 0, blocked_build.stdout + blocked_build.stderr
+                assert 'not a matching Flua bundle' in blocked_build.stderr
+            assert plistlib.loads(unrelated_plist.read_bytes()) == unrelated_info
+            assert symlink.is_symlink() and previous_app.exists()
+            assert unrelated_file.is_file()
+            assert not list(root.glob('.flua-app.*'))
         result = subprocess.run(['make', 'release'], cwd=root, env=environment,
                                 capture_output=True, text=True)
         assert (result.returncode == 0) == (failure == 'success'), result.stdout + result.stderr
         assert not list(archive.parent.glob('.release.*'))
+        assert not list(built_app.parent.glob('.flua-release-build.*'))
         if failure != 'success':
             assert (archive.read_bytes(), feed.read_bytes()) == originals_assets
             assert all((root / relative).read_bytes() == data for relative, data in originals.items())
             assert (root / 'build-called').exists() == (failure not in ('mismatch', 'invalid'))
+            assert previous_app.exists()
+            if failure == 'destination':
+                assert 'not a matching Flua bundle' in result.stderr
+                assert built_info.read_bytes() == original_built_info
         else:
             major, minor, patch = original_info['CFBundleShortVersionString'].split('.')
             expected = (f'{major}.{minor}.{int(patch) + 1}', str(int(original_info['CFBundleVersion']) + 1))
@@ -168,9 +266,17 @@ os.execv('/bin/mv', sys.argv)
                 info = plistlib.loads((root / relative).read_bytes())
                 assert (info['CFBundleShortVersionString'], info['CFBundleVersion']) == expected
             with zipfile.ZipFile(archive) as packaged:
-                assert len(packaged.namelist()) == 2
+                entries = packaged.namelist()
+                assert all(Path(path).name not in ('previous-app.txt', 'obsolete-swiftpm.txt',
+                                                   'obsolete-shared-extension.txt', 'failed-build.txt')
+                           for path in entries)
+                assert 'Flua.app/Contents/Resources/Flua_Flua.bundle/current-resource.txt' in entries
+                assert ('Flua.app/Contents/Extensions/FluaWallpaperExtension.appex/'
+                        'Contents/Resources/SceneAssets/current.png') in entries
                 app_info = plistlib.loads(packaged.read('Flua.app/Contents/Info.plist'))
                 assert (app_info['CFBundleShortVersionString'], app_info['CFBundleVersion']) == expected, app_info
+            assert not previous_app.exists()
+            assert plistlib.loads((built_app / 'Contents/Info.plist').read_bytes()) == app_info
             assert b'sparkle:edSignature="signed"' in feed.read_bytes()
             assert feed.read_bytes() != originals_assets[1]
         print(f'PASS: release {failure}')

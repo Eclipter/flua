@@ -1,10 +1,16 @@
 #!/bin/sh
 set -eu
 FS_SOURCE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-FS_BUILD_DIR=${1:-"$FS_SOURCE_DIR/Built"}
+FS_OUTPUT_DIR=${1:-"$FS_SOURCE_DIR/Built"}
+mkdir -p "$FS_OUTPUT_DIR"
+FS_OUTPUT_DIR=$(CDPATH= cd -- "$FS_OUTPUT_DIR" && pwd)
+FS_BUILD_DIR=$(mktemp -d "$FS_OUTPUT_DIR/.flua-wallpaper.XXXXXX")
+trap 'rm -rf "$FS_BUILD_DIR"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 FS_TARGET="$(uname -m)-apple-macosx26.0"
 FS_BUNDLE="$FS_BUILD_DIR/FluaWallpaperExtension.appex"
-mkdir -p "$FS_BUILD_DIR" "$FS_BUNDLE/Contents/MacOS" "$FS_BUNDLE/Contents/Resources"
+mkdir -p "$FS_BUNDLE/Contents/MacOS" "$FS_BUNDLE/Contents/Resources"
 mkdir -p "$FS_BUILD_DIR/SceneAssets" "$FS_BUNDLE/Contents/Resources/SceneAssets"
 cp "$FS_SOURCE_DIR/Info.plist" "$FS_BUNDLE/Contents/Info.plist"
 cp -R "$FS_SOURCE_DIR/../Flua/SceneAssets/." "$FS_BUILD_DIR/SceneAssets/"
@@ -23,7 +29,28 @@ sh "$FS_SOURCE_DIR/verify-entrypoint.sh" "$FS_BUNDLE/Contents/MacOS/FluaWallpape
 codesign --force --sign - "$FS_BUNDLE"
 codesign --verify --strict "$FS_BUNDLE"
 plutil -lint "$FS_BUNDLE/Contents/Info.plist"
-if [ "${2:-}" = --build-only ]; then exit 0; fi
+
+publish_outputs() {
+    if [ -L "$FS_OUTPUT_DIR/SceneAssets" ]; then
+        echo "Build destination must not be a symbolic link: $FS_OUTPUT_DIR/SceneAssets" >&2
+        exit 1
+    fi
+    cp -R "$FS_BUILD_DIR/SceneAssets" "$FS_OUTPUT_DIR/"
+    for output in "$FS_BUILD_DIR"/*; do
+        if [ ! -f "$output" ]; then continue; fi
+        target="$FS_OUTPUT_DIR/${output##*/}"
+        if [ -d "$target" ]; then
+            echo "Build destination must be a file: $target" >&2
+            exit 1
+        fi
+        mv -fh "$output" "$target"
+    done
+    python3 "$FS_SOURCE_DIR/../../scripts/publish-build-output.py" "$FS_BUNDLE" "$FS_OUTPUT_DIR/${FS_BUNDLE##*/}"
+}
+if [ "${2:-}" = --build-only ]; then
+    publish_outputs
+    exit 0
+fi
 xcrun clang -target "$FS_TARGET" -fobjc-arc \
     -framework Foundation -framework QuartzCore -framework IOSurface \
     -framework CoreGraphics -framework CoreMedia -framework AVFoundation \
@@ -41,3 +68,4 @@ xcrun clang -target "$FS_TARGET" -fobjc-arc -DFS_MEDIA_TEST -c "$FS_SOURCE_DIR/P
 xcrun swiftc -target "$FS_TARGET" -O -import-objc-header "$FS_SOURCE_DIR/Provider.h" "$FS_SOURCE_DIR/SceneBridge.swift" "$FS_SOURCE_DIR/../Flua/SceneDrawing.swift" "$FS_BUILD_DIR/media-provider.o" "$FS_BUILD_DIR/MediaRenderer.o" "$FS_BUILD_DIR/PlaybackPolicy.o" -framework IOKit -framework ColorSync -framework Foundation -framework QuartzCore -framework IOSurface -framework CoreGraphics -framework CoreMedia -framework AVFoundation -framework CoreImage -framework CoreVideo -framework ImageIO -o "$FS_BUILD_DIR/media-self-test"
 "$FS_BUILD_DIR/media-self-test" "$FS_BUILD_DIR" > "$FS_BUILD_DIR/media-self-test.json"
 cat "$FS_BUILD_DIR/media-self-test.json"
+publish_outputs
