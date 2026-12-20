@@ -80,6 +80,8 @@ Settings → About reads the app version from its bundle, uses the README descri
 
 Keep the development version between releases. Git commits identify source changes. Run `make release` only when the user explicitly requests a release. Each successful invocation increments the patch version and build number in both source plists before building and packaging. The version changes remain in the working tree for review and commit. Minor or major version changes require a separate explicit decision.
 
+Before cutting a release, verify `make test`, `make build` and `make wallpaper-test` for its source revision. If the [Apple Silicon validation workflow](../.github/workflows/macos.yml) has no passing run for that revision, run all three commands locally on Apple Silicon with macOS and SDK versions 27 or later. Record the revision, macOS and SDK versions, and results in the release verification log.
+
 Release builds ignore `FLUA_APP_PATH`, `FLUA_CATALOG_PATH` and `FLUA_WALLPAPER_IDENTIFIER` overrides so the archive contains the standard app and library configuration. Both `make build` and the release command assemble and validate fresh bundles before replacing build outputs. An existing destination must have the same bundle identity as the new output. Releases use a fresh SwiftPM scratch directory and archive their own validated app bundle. A successful release updates `build/Flua.app`, `dist/Flua.zip` and the signed `dist/appcast.xml`. The build verifies the downloaded Sparkle archive against its pinned SHA-256 digest. A failure restores the source version files and preserves the previous release assets. The command does not commit, tag, publish or notarize anything.
 
 Release signing uses the `local.flua.desktop` Sparkle key in the maintainer’s login Keychain. Its public key is in `Resources/Updates.plist`. Keep an encrypted offline backup of the private key. On a new release Mac, import the existing backup with `"$(./scripts/sparkle.sh)/bin/generate_keys" --account local.flua.desktop -f /path/to/private-key-backup`. The same tool exports the key with `-x` to a new file. Keep that file out of Git and out of the release assets. If the key is lost, existing ad-hoc builds need a manual reinstall to trust a new key.
@@ -107,6 +109,8 @@ For release tooling changes, run `python3 Tests/Scripts/ReleaseTests.py` (also i
 ## Changes and validation
 
 Keep media and account information out of the repository. Test model/import changes with `make test`, and playback/UI/export changes with `make smoke`. Run `make wallpaper-test` when changing the provider protocol. Update [feature status](FEATURES.md) when support changes. Validation results belong in fresh generated output.
+
+The GitHub **Apple Silicon validation** workflow runs `make test`, `make build` and `make wallpaper-test` on pushes and pull requests. It uses the standard GitHub-hosted `xcode-27` runner with arm64, macOS 27 and a macOS 27 SDK. Keep pull-request checks on GitHub-hosted runners so untrusted code stays off developer and release machines. [Runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 `make wallpaper-test` also verifies the boxed download-status reply over XPC. It does not register or select a wallpaper. Real-host playback and file-access checks use disposable containing apps, following the [provider verification and restoration procedure](../Sources/WallpaperExtension/README.md#playback-scoped-files-and-restoration). Keep their source copies, fixtures, local settings snapshots and logs outside Git.
 
