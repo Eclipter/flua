@@ -141,6 +141,14 @@ enum NativeWallpaperStore {
                 "Configuration": try JSONSerialization.data(withJSONObject: paired, options: [.sortedKeys])]
     }
 
+    static func canMirror(_ assignments: [String: Assignment]) -> Bool {
+        guard let first = assignments.values.first else { return true }
+        return assignments.values.allSatisfy {
+            NSDictionary(dictionary: first.desktop ?? [:]).isEqual(to: $0.desktop ?? [:])
+                && NSDictionary(dictionary: first.lockScreen ?? [:]).isEqual(to: $0.lockScreen ?? [:])
+        }
+    }
+
     static func applying(_ assignments: [String: Assignment], mirrored: Bool, to data: Data,
                          spaceIDs: [String] = [], now: Date = Date()) throws -> Data {
         var store = try decode(data)
@@ -148,14 +156,8 @@ enum NativeWallpaperStore {
               (store["AllSpacesAndDisplays"] == nil || store["AllSpacesAndDisplays"] as? String == "$null" || store["AllSpacesAndDisplays"] is [String: Any]),
               var displays = store["Displays"] as? [String: Any],
               var spaces = store["Spaces"] as? [String: Any], !assignments.isEmpty else { throw unsupported() }
-        if mirrored, let first = assignments.values.first {
-            for assignment in assignments.values {
-                for (left, right) in [(first.desktop, assignment.desktop), (first.lockScreen, assignment.lockScreen)] {
-                    guard NSDictionary(dictionary: left ?? [:]).isEqual(to: right ?? [:]) else {
-                        throw NativeWallpaperError("Mirrored displays have different saved choices. Select Mirrored again to synchronize them before applying.")
-                    }
-                }
-            }
+        if mirrored && !canMirror(assignments) {
+            throw NativeWallpaperError("Mirrored displays have different saved choices. Select Mirrored again to synchronize them before applying.")
         }
         let options = try PropertyListSerialization.data(fromPropertyList: ["values": [String: String]()], format: .binary, options: 0)
         func update(_ value: [String: Any], with assignment: Assignment) throws -> [String: Any] {

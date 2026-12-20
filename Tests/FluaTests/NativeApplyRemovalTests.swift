@@ -96,5 +96,94 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         library.remove(wallpaper)
         precondition(library.state.item(wallpaper.id) == nil, "Removal did not resume after Apply")
         print("PASS: removal is rejected during native Apply and leaves a saved assignment")
+        try await verifyPlaybackControls(root: root.appendingPathComponent("Controls"))
+    }
+
+    @MainActor static func verifyPlaybackControls(root: URL) async throws {
+        NativeWallpaper.catalogURL = root.appendingPathComponent("catalog.json")
+        let library = try Library(root: root)
+        library.tick?.invalidate()
+        library.screens = []
+        library.mirrorDisplays = [("first", "First"), ("second", "Second")]
+        // Let initialization finish before setting the synthetic display state.
+        await library.finishNativeWork()
+        library.updatePlaylist("ambient", shuffle: false)
+        let displays = library.connectedDisplays.map(\.id)
+        let initialDate = Date(timeIntervalSince1970: 0)
+        _ = NativeWallpaper.takeCall()
+
+        for (savedMode, shownMode, selection) in [
+            ("mirrored", "perDisplay", Set<String>()),
+            ("mirrored", "perDisplay", Set(["second"])),
+            ("perDisplay", "mirrored", Set<String>()),
+            ("perDisplay", "mirrored", Set(["second"]))
+        ] {
+            let mirrored = shownMode == "mirrored"
+            let targets = mirrored ? displays : displays.filter(selection.contains)
+            library.state.displayMode = savedMode
+            for id in displays {
+                library.state.assign("cosmos", display: id, playlistID: "ambient", now: initialDate)
+                library.state.nativePlayback[id] = true
+            }
+            library.selectedDisplayIDs = selection
+            library.setPlaybackMode(shownMode)
+            let original = library.state.displays
+            let scenario = "\(savedMode) → \(shownMode), selection \(selection)"
+            precondition(library.hasTargets == !targets.isEmpty && library.hasActivePlaylist == !targets.isEmpty, scenario)
+
+            let apply = targets.isEmpty ? nil : NativeWallpaper.Call(operation: "apply", displays: targets, mirrored: mirrored)
+            for (wallpaper, action) in [
+                ("aurora", { library.startPlaylist("ambient") }),
+                ("ocean", { library.advancePlaylists(force: true) }),
+                ("aurora", { library.advancePlaylists(force: true, backwards: true) })
+            ] {
+                NativeWallpaper.release.signal()
+                action()
+                await library.finishNativeWork()
+                let call = NativeWallpaper.takeCall()
+                if call == nil { NativeWallpaper.clearUnusedRelease() }
+                precondition(call == apply, "Expected native Apply for \(scenario)")
+                for id in displays {
+                    if targets.contains(id) {
+                        precondition(library.state.displays[id]?.desktop.wallpaperID == wallpaper, scenario)
+                    } else {
+                        precondition(library.state.displays[id] == original[id], scenario)
+                    }
+                }
+            }
+
+            library.stop()
+            await library.finishNativeWork()
+            let stop = targets.isEmpty ? nil : NativeWallpaper.Call(operation: "stop", displays: targets, mirrored: mirrored)
+            precondition(NativeWallpaper.takeCall() == stop, "Expected native Stop for \(scenario)")
+            for id in displays {
+                precondition(library.state.nativePlayback[id] == !targets.contains(id), scenario)
+            }
+            precondition(library.state.displayMode == savedMode && library.playbackMode == shownMode, scenario)
+            if !targets.isEmpty {
+                let saved = try library.disk.load()
+                precondition(saved.displayMode == savedMode && saved.displays == library.state.displays, scenario)
+            }
+        }
+        library.state.displayMode = "perDisplay"
+        library.state.displays.removeAll()
+        library.state.assign("ocean", display: "second", playlistID: "ambient")
+        library.state.assign("ember", display: "second", surface: .lockScreen)
+        let lockScreen = library.state.displays["second"]?.lockScreen
+        let perDisplayApply = NativeWallpaper.Call(operation: "apply", displays: displays, mirrored: false)
+        for (wallpaper, action) in [
+            ("cosmos", { library.advancePlaylists(force: true) }),
+            ("aurora", { library.startPlaylist("ambient") })
+        ] {
+            NativeWallpaper.release.signal()
+            action()
+            await library.finishNativeWork()
+            precondition(NativeWallpaper.takeCall() == perDisplayApply, "Different Lock Screen choices need per-display native storage")
+            precondition(library.state.displays["first"]?.desktop.wallpaperID == wallpaper)
+            precondition(library.state.displays["second"]?.desktop.wallpaperID == wallpaper)
+            precondition(library.state.displays["first"]?.lockScreen == nil)
+            precondition(library.state.displays["second"]?.lockScreen == lockScreen)
+        }
+        print("PASS: playback controls use displayed modes and selections at the native boundary")
     }
 }

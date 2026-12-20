@@ -171,9 +171,8 @@ import UniformTypeIdentifiers
         selectedDisplayIDs.formSymmetricDifference([id])
         if surfacesLinked { surface = .desktop }
     }
-    private var playbackTargets: [String] { targetIDs(mode: resolvedDisplayMode(state.displayMode)) }
     var hasActivePlaylist: Bool {
-        !nativeSetupBusy && hasTargets && playbackTargets.contains { id in
+        !nativeSetupBusy && targetIDs(mode: playbackMode).contains { id in
             return state.nativePlayback[id] != false
                 && state.playlist(state.displays[id]?.selection(for: surface)?.playlistID) != nil
         }
@@ -304,7 +303,7 @@ import UniformTypeIdentifiers
                 state.wallpapers[index].dimming = value.dimming
             }
         }
-        let ids = playbackTargets
+        let ids = targetIDs(mode: resolvedDisplayMode(state.displayMode))
         let now = Date()
         for id in ids { state.assign(w.id, display: id, surface: surface, now: now) }
         guard save() else { state = previousState; return }
@@ -313,17 +312,17 @@ import UniformTypeIdentifiers
         applySavedNativeAssignments(displays: ids, surface: surface)
     }
     @MainActor func startPlaylist(_ id: String) {
-        guard !nativeSetupBusy, hasTargets else { return }
+        let mode = playbackMode
+        let ids = targetIDs(mode: mode)
+        guard !nativeSetupBusy, !ids.isEmpty else { return }
         guard let p = state.playlist(id) else { error = "This playlist is unavailable."; return }
         guard let w = state.playableItems(in: p).first else { error = "This playlist has no playable wallpapers. Unblock a wallpaper or add another one."; return }
         let now = Date()
-        let ids = playbackTargets
-        guard !ids.isEmpty else { return }
         let previousState = state
         for id in ids { state.assign(w.id, display: id, surface: surface, playlistID: p.id, now: now) }
         guard save() else { state = previousState; return }
         activity = "Playlist: \(p.name)"
-        applySavedNativeAssignments(displays: ids, surface: surface)
+        applySavedNativeAssignments(displays: ids, surface: surface, playlistMirroring: mode == "mirrored")
     }
     @discardableResult func restoreAssignments(preferredDisplay: String? = nil) -> Bool {
         let previousDisplays = state.displays
@@ -336,11 +335,11 @@ import UniformTypeIdentifiers
         guard !nativeSetupBusy, force || automaticPlaylistPlaybackEnabled, !state.paused || force else { return }
         let now = Date()
         let displayIDs = connectedIDs
-        let manual = force
-        let targets = manual
-            ? (allDisplays ? displayIDs : playbackTargets)
-            : displayIDs
-        let surfaces = manual ? [surface] : WallpaperSurface.allCases
+        let usesDisplaySelection = force && !allDisplays
+        let mode = usesDisplaySelection ? playbackMode : resolvedDisplayMode(state.displayMode)
+        let mirrored = mode == "mirrored"
+        let targets = usesDisplaySelection ? targetIDs(mode: mode) : displayIDs
+        let surfaces = force ? [surface] : WallpaperSurface.allCases
         for key in targets {
             if !force && stoppedNativeDisplays.contains(key) { continue }
             for targetSurface in surfaces {
@@ -355,17 +354,20 @@ import UniformTypeIdentifiers
         var next = state
         let changed = next.advancePlaylists(displayIDs: displayIDs, targetDisplayIDs: targets,
             stoppedDisplayIDs: stoppedNativeDisplays, surfaces: surfaces,
-            mirrored: resolvedDisplayMode(state.displayMode) == "mirrored", now: now,
-            force: force, backwards: backwards)
+            mirrored: mirrored, now: now, force: force, backwards: backwards)
         if !changed.isEmpty {
             let previousState = state
             state = next
             guard save() else { state = previousState; return }
-            applySavedNativeAssignments(displays: displayIDs.filter { changed[$0] != nil })
+            let applyDisplays = usesDisplaySelection && mirrored ? targets : displayIDs.filter { changed[$0] != nil }
+            applySavedNativeAssignments(displays: applyDisplays, surface: usesDisplaySelection ? surface : nil,
+                playlistMirroring: usesDisplaySelection ? mirrored : nil)
         }
     }
     func stop() {
-        guard !nativeSetupBusy, hasTargets else { return }
+        let mode = playbackMode
+        let ids = targetIDs(mode: mode)
+        guard !nativeSetupBusy, !ids.isEmpty else { return }
         if systemPlaybackEnabled {
             guard NativeWallpaper.available else { error = NativeWallpaper.explanation; return }
             guard NativeWallpaper.catalogURL.resolvingSymlinksInPath() == disk.catalog.resolvingSymlinksInPath() else {
@@ -373,12 +375,10 @@ import UniformTypeIdentifiers
                 return
             }
         }
-        let ids = playbackTargets
-        guard !ids.isEmpty else { return }
         let now = Date()
         pendingNativeAssignmentDisplays.subtract(ids)
         if nativeRoutingAvailable {
-            let mirrored = resolvedDisplayMode(state.displayMode) == "mirrored"
+            let mirrored = mode == "mirrored"
             let root = disk.root
             nativeSetupBusy = true
             Task { @MainActor in
@@ -491,10 +491,11 @@ import UniformTypeIdentifiers
     }
     @MainActor func applySavedNativeAssignments() {
         let connected = connectedIDs
-        let displays = state.nativeApplicationDisplays(targeted: playbackTargets, connected: connected)
+        let targets = targetIDs(mode: resolvedDisplayMode(state.displayMode))
+        let displays = state.nativeApplicationDisplays(targeted: targets, connected: connected)
         applySavedNativeAssignments(displays: displays)
     }
-    @MainActor private func applySavedNativeAssignments(displays: [String], reloadUnchanged: Bool = true, surface: WallpaperSurface? = nil, clearingUnassigned: Bool = false) {
+    @MainActor private func applySavedNativeAssignments(displays: [String], reloadUnchanged: Bool = true, surface: WallpaperSurface? = nil, clearingUnassigned: Bool = false, playlistMirroring: Bool? = nil) {
         guard !nativeSetupBusy else { return }
         guard !saveBlocked else { error = LibraryError.invalidLibrary.localizedDescription; return }
         if systemPlaybackEnabled {
@@ -526,7 +527,9 @@ import UniformTypeIdentifiers
                 return
             }
             pendingNativeAssignmentDisplays.subtract(displays)
-            let mirrored = resolvedDisplayMode(state.displayMode) == "mirrored" && Set(displays) == Set(connectedIDs)
+            // Mirrored playlist choices can still have different independent surfaces.
+            let mirrored = playlistMirroring.map { $0 && NativeWallpaperStore.canMirror(assignments) }
+                ?? (resolvedDisplayMode(state.displayMode) == "mirrored" && Set(displays) == Set(connectedIDs))
             let root = disk.root
             do {
                 let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)

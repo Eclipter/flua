@@ -546,7 +546,7 @@ struct LibraryState: Codable {
         var changed: [String: Set<WallpaperSurface>] = [:]
         for surface in surfaces {
             let candidates = targets.filter { id in
-                guard let assignment = displays[id] else { return false }
+                guard let assignment = displays[id] else { return mirrored && force }
                 return surface != .lockScreen || !surfaces.contains(.desktop) || !assignment.surfacesLinked
             }
             guard !candidates.isEmpty else { continue }

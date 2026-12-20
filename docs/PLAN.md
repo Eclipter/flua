@@ -13,7 +13,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 
 ## Audit remediation batch (Flua 0.1.8)
 
-- **F01** Make Stop, Set Playlist, Previous and Next use the display selection and mirroring mode shown in the controls. Test both mode transitions and empty and single-display selections with a stub.
 - **F04** Limit native refresh after removal in Per Display mode to affected active displays and displays with pending cleanup. Preserve Mirrored group behavior and test with an unrelated display whose choice has changed or whose file is missing.
 - **F05** Retain queued Lock Screen cleanup after a Desktop-only Apply. Clear the pending marker after successfully restoring the affected surface and test the sequence with independent surfaces.
 - **F06** Acknowledge native refresh work item by item after success. Retain failures for bounded retries and persist unfinished work or report it at Quit. Test recovery from catalog, assignment and edit failures.
