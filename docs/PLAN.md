@@ -15,7 +15,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 
 - **F08** Stop accepting imports and package exports during Quit. Wait for active transfers to finish or cancel and clean up before exit. Test that interrupted transfers leave no uncommitted copies or staging files.
 - **F12** Validate thumbnail origins before showing catalog cards and fetch images through the bounded HTTPS policy. Test that initial requests and redirects stay within the publisher’s allowed hosts.
-- **F13** Skip scheduled native Apply when the wallpaper and mode stay the same. Preserve playlist timing and manual reapply, and test repeated advancement with one eligible item.
 - **F17** Apply fit, speed and dimming drafts by wallpaper ID in a single pass. Test zero, one and several drafts in a large library and check that other fields are preserved.
 - **F18** Move online movie preview file operations off the main actor. Preserve range limits, cancellation and temporary file cleanup. Verify UI responsiveness during slow file operations.
 - **F19** Align the README and contributor guidance on local storage, online discovery and optional update checks. Update FEATURES.md to explain when Stop is disabled and verify the description with an empty display selection.

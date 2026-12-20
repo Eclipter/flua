@@ -333,9 +333,8 @@ import UniformTypeIdentifiers
         }
         return state.displays != previousDisplays
     }
-    @MainActor func advancePlaylists(force: Bool, backwards: Bool = false, allDisplays: Bool = false) {
+    @MainActor func advancePlaylists(force: Bool, backwards: Bool = false, allDisplays: Bool = false, now: Date = Date()) {
         guard !nativeSetupBusy, force || automaticPlaylistPlaybackEnabled, !state.paused || force else { return }
-        let now = Date()
         let displayIDs = connectedIDs
         let usesDisplaySelection = force && !allDisplays
         let mode = usesDisplaySelection ? playbackMode : resolvedDisplayMode(state.displayMode)
@@ -357,14 +356,18 @@ import UniformTypeIdentifiers
         let changed = next.advancePlaylists(displayIDs: displayIDs, targetDisplayIDs: targets,
             stoppedDisplayIDs: stoppedNativeDisplays, surfaces: surfaces,
             mirrored: mirrored, now: now, force: force, backwards: backwards)
-        if !changed.isEmpty {
-            let previousState = state
-            state = next
-            guard save() else { state = previousState; return }
-            let applyDisplays = usesDisplaySelection && mirrored ? targets : displayIDs.filter { changed[$0] != nil }
-            applySavedNativeAssignments(displays: applyDisplays, surface: usesDisplaySelection ? surface : nil,
-                playlistMirroring: usesDisplaySelection ? mirrored : nil)
-        }
+        guard !changed.isEmpty else { return }
+        let previousState = state
+        state = next
+        guard save() else { state = previousState; return }
+
+        let advancedDisplays = displayIDs.filter { changed[$0] != nil }
+        let nativeChanges = force ? advancedDisplays : next.nativeAssignmentChanges(from: previousState.displays, displays: advancedDisplays)
+        guard !nativeChanges.isEmpty else { return }
+        // Keep the mirrored group together when any of its choices changes.
+        let applyDisplays = mirrored ? advancedDisplays : nativeChanges
+        applySavedNativeAssignments(displays: usesDisplaySelection && mirrored ? targets : applyDisplays,
+            surface: usesDisplaySelection ? surface : nil, playlistMirroring: usesDisplaySelection ? mirrored : nil)
     }
     func stop() {
         let mode = playbackMode

@@ -97,6 +97,7 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         precondition(library.state.item(wallpaper.id) == nil, "Removal did not resume after Apply")
         print("PASS: removal is rejected during native Apply and leaves a saved assignment")
         try await verifyPlaybackControls(root: root.appendingPathComponent("Controls"))
+        try await verifyScheduledPlaylistApply(root: root.appendingPathComponent("ScheduledPlaylist"))
     }
 
     @MainActor static func verifyPlaybackControls(root: URL) async throws {
@@ -185,5 +186,75 @@ extension Bundle { static var module: Bundle { Bundle.main } }
             precondition(library.state.displays["second"]?.lockScreen == lockScreen)
         }
         print("PASS: playback controls use displayed modes and selections at the native boundary")
+    }
+
+    @MainActor static func verifyScheduledPlaylistApply(root: URL) async throws {
+        for mode in ["perDisplay", "mirrored"] {
+            let testRoot = root.appendingPathComponent(mode)
+            NativeWallpaper.catalogURL = testRoot.appendingPathComponent("catalog.json")
+            let library = try Library(root: testRoot)
+            library.tick?.invalidate()
+            await library.finishNativeWork()
+
+            let displays = ["first", "second"]
+            library.screens = []
+            library.mirrorDisplays = [("first", "First"), ("second", "Second")]
+            library.state.displayMode = mode
+            library.selectedDisplayIDs = Set(displays)
+            library.state.playlists = [Playlist(id: "single", name: "Single eligible item", items: ["aurora", "ocean"], interval: 60)]
+            library.state.blockedTags = ["water"]
+            let expectedApply = NativeWallpaper.Call(operation: "apply", displays: displays, mirrored: mode == "mirrored")
+            func run(_ action: () -> Void) async -> NativeWallpaper.Call? {
+                NativeWallpaper.release.signal()
+                action()
+                await library.finishNativeWork()
+                let call = NativeWallpaper.takeCall()
+                if call == nil { NativeWallpaper.clearUnusedRelease() }
+                return call
+            }
+
+            let started = await run { library.startPlaylist("single") }
+            precondition(started == expectedApply)
+            let start = try library.disk.load().displays["first"]!.desktop.changedAt
+            for seconds in [59, 60, 119, 120] {
+                let now = start.addingTimeInterval(Double(seconds))
+                let call = await run { library.advancePlaylists(force: false, now: now) }
+                precondition(call == nil, "Scheduled replay of the same wallpaper unexpectedly reached native Apply in \(mode)")
+                let saved = try library.disk.load()
+                let completedIntervals = seconds / 60
+                for id in displays {
+                    let desktop = saved.displays[id]?.desktop
+                    precondition(desktop?.wallpaperID == "aurora")
+                    precondition(desktop?.changedAt == start.addingTimeInterval(Double(completedIntervals * 60)))
+                    precondition(desktop?.history ?? [] == Array(repeating: "aurora", count: completedIntervals))
+                }
+            }
+
+            let manualTime = start.addingTimeInterval(121)
+            let manual = await run { library.advancePlaylists(force: true, now: manualTime) }
+            precondition(manual == expectedApply, "Manual replay must still reach native Apply in \(mode)")
+
+            let nextDue = manualTime.addingTimeInterval(60)
+            if mode == "mirrored" {
+                library.state.setMode(.still, display: "first", surface: .desktop)
+                let modeChange = await run { library.advancePlaylists(force: false, now: nextDue) }
+                precondition(modeChange == expectedApply, "A rendering mode change must apply to the mirrored group")
+                precondition(library.state.displays["second"]?.desktop.mode == .still)
+            } else {
+                library.state.playlists.append(Playlist(id: "fixed", name: "Fixed", items: ["aurora"], interval: 60))
+                library.state.assign("aurora", display: "first", playlistID: "fixed", now: manualTime)
+                library.state.blockedTags = []
+                let wallpaperChange = await run { library.advancePlaylists(force: false, now: nextDue) }
+                precondition(wallpaperChange == NativeWallpaper.Call(operation: "apply", displays: ["second"], mirrored: false))
+                precondition(library.state.displays["second"]?.desktop.wallpaperID == "ocean")
+            }
+
+            library.selectedDisplayIDs = ["second"]
+            library.selection = library.state.displays["second"]?.desktop.wallpaperID
+            let explicitApply = await run { library.applySelected() }
+            let explicitTargets = mode == "mirrored" ? displays : ["second"]
+            precondition(explicitApply == NativeWallpaper.Call(operation: "apply", displays: explicitTargets, mirrored: mode == "mirrored"))
+        }
+        print("PASS: scheduling a single eligible wallpaper saves its timer and skips native replay")
     }
 }
