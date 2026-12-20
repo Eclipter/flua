@@ -26,10 +26,8 @@
 | Audio-reactive wallpapers | ❌ |
 | Wallpaper audio | ❌ |
 | Wallpaper playlists | ✅ |
-| Low Power Mode, low-battery and unplugged pauses with in-app setup and status | ✅ |
-| Wallpaper library | Stored on your Mac |
-| Online wallpaper discovery | Browse six live publisher collections and download available clips |
-| Automatic update checks | On by default. Turn off in Settings → Updates |
+| Power saving controls | ✅ |
+| Online wallpaper discovery | From external collections |
 
 ## • Installation •
 
@@ -38,8 +36,6 @@ Run in Terminal to install the latest release:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Eclipter/flua/main/install.sh | bash
 ```
-
-If the installer reports that the copy of Flua at the destination is running, quit that copy and run the command again.
 
 ## • Building from source •
 

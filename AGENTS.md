@@ -70,5 +70,6 @@ Smoke builds `build/Flua.app` with its catalog pointing to a fresh test library.
 
 - Add or update a focused deterministic test for non-trivial model, persistence, path, or package-validation logic.
 - Tests in `Tests/FluaTests/` are standalone Swift executables driven by `scripts/test.sh`, not XCTest targets.
-- Update `docs/FEATURES.md` when capability status changes, `docs/ARCHITECTURE.md` when responsibilities or boundaries change, and `README.md` / `docs/DEVELOPMENT.md` when user or developer workflows change.
+- Edit `README.md` only when the user explicitly requests a README change.
+- Update `docs/FEATURES.md` when capability status changes, `docs/ARCHITECTURE.md` when responsibilities or boundaries change, and `docs/DEVELOPMENT.md` when user or developer workflows change.
 - Keep documentation claims aligned with behavior that has actually been implemented and verified.
