@@ -323,21 +323,7 @@ extension Library {
         // Exported video starts at zero; map the source thumbnail to its new timeline.
         let thumbnailTime = min(max(0, edit.thumbnail - edit.start), max(0, clip.duration.seconds - 1.0 / 600))
         try await VideoTools.thumbnail(source: video, time: thumbnailTime).write(to: staging.appendingPathComponent("thumbnail.png"))
-        let metadata = wallpaper.metadata ?? SceneMetadata()
-        var manifest: [String: Any] = ["type": "video", "title": wallpaper.title, "details": metadata.details, "categoryIdentifier": metadata.category, "linkTitle": metadata.creditTitle, "linkURL": metadata.creditURL, "color": wallpaper.color, "motionIntensity": wallpaper.motion, "tags": normalizedTags(wallpaper.tags), "files": ["asset": "asset.mp4", "largeThumbnail": "thumbnail.png"], "thumbnailTimestamp": thumbnailTime, "duration": clip.duration.seconds, "createdBy": "Flua 1.2"]
-        if var attribution = wallpaper.sourceAttribution {
-            let exportNotice = WallpaperSourceAttribution.videoExportNotice
-            let existingNotice = attribution.modificationNotice?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !(existingNotice?.contains(exportNotice) ?? false) {
-                attribution.modificationNotice = [existingNotice, exportNotice]
-                    .compactMap { $0 }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " ")
-            }
-            let attributionData = try JSONEncoder().encode(attribution)
-            manifest["sourceAttribution"] = try JSONSerialization.jsonObject(with: attributionData)
-        }
-        try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]).write(to: staging.appendingPathComponent("manifest.json"))
-        try fm.moveItem(at: staging, to: destination)
+        try ScenePackage.publishVideo(wallpaper, duration: clip.duration.seconds, thumbnailTime: thumbnailTime,
+                                      staging: staging, destination: destination)
     }
 }

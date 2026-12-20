@@ -22,6 +22,8 @@ import Foundation
         precondition(fm.fileExists(atPath: folder.path))
         precondition((try? Data(contentsOf: folder.appendingPathComponent("fixture-manifest.json"))) == manifest)
 
+        try verifyExports(in: root, video: video)
+
         func archive(_ name: String, _ members: [Member]) throws -> URL {
             let url = root.appendingPathComponent(name + ".zip")
             try zip(members).write(to: url)
@@ -175,6 +177,83 @@ import Foundation
         do { _ = try ScenePackage.inspect(folder); fatalError("Accepted a folder symbolic link") }
         catch is ScenePackageError {}
         print("PASS: verified folder metadata, ZIP and .bdpkg extraction, literal wildcard filenames, source preservation, explicit unsupported-scene errors, cleanup, traversal, absolute/backslash/newline paths, symlinks, duplicate paths, file-directory collisions, AppleDouble and bounded extraction at positive and exact limits")
+    }
+
+    static func verifyExports(in root: URL, video: Data) throws {
+        let fm = FileManager.default
+        func stage(_ name: String, assetSize: UInt64? = nil) throws -> URL {
+            let folder = root.appendingPathComponent(name + "-staging", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            let asset = folder.appendingPathComponent("asset.mp4")
+            try video.write(to: asset)
+            try Data([1]).write(to: folder.appendingPathComponent("thumbnail.png"))
+            if let assetSize {
+                let file = try FileHandle(forWritingTo: asset)
+                try file.truncate(atOffset: assetSize)
+                try file.close()
+            }
+            return folder
+        }
+        func publish(_ wallpaper: Wallpaper, _ staging: URL, _ destination: URL) throws {
+            try ScenePackage.publishVideo(wallpaper, duration: 1, thumbnailTime: 0,
+                                          staging: staging, destination: destination)
+        }
+        func reject(_ wallpaper: Wallpaper, _ name: String, reason: String, assetSize: UInt64? = nil) throws {
+            let staging = try stage(name, assetSize: assetSize)
+            let destination = root.appendingPathComponent(name + ".flua", isDirectory: true)
+            do {
+                try publish(wallpaper, staging, destination)
+                fatalError("Published invalid package: \(name)")
+            } catch ScenePackageError.invalidExport(let detail) {
+                precondition(detail.contains(reason), detail)
+            }
+            precondition(!fm.fileExists(atPath: destination.path))
+        }
+
+        let notice = String(repeating: "a", count: WallpaperSourceAttribution.maximumModificationNoticeCount - 2)
+        let attribution = WallpaperSourceAttribution(
+            catalogItemID: "ocean", sourceName: "Publisher", sourceURL: "https://example.com/ocean",
+            creator: "Creator", licenseName: "CC BY 4.0", licenseURL: "https://example.com/license",
+            modificationNotice: " " + notice + " ")
+        var wallpaper = Wallpaper(title: "Ocean", kind: "video", tags: "water, blue",
+                                  metadata: SceneMetadata(creditTitle: "Original clip", creditURL: "https://example.com/credit"),
+                                  sourceAttribution: attribution)
+        let staging = try stage("round-trip")
+        let destination = root.appendingPathComponent("round-trip.flua", isDirectory: true)
+        try publish(wallpaper, staging, destination)
+        precondition(!fm.fileExists(atPath: staging.path))
+        let imported = try ScenePackage.inspect(destination)
+        precondition(imported.title == wallpaper.title && imported.tags == "water, blue")
+        precondition(imported.manifest["linkTitle"] as? String == wallpaper.metadata?.creditTitle)
+        precondition(imported.manifest["linkURL"] as? String == wallpaper.metadata?.creditURL)
+        precondition((try? Data(contentsOf: imported.assetURL!)) == video)
+        var expectedAttribution = attribution
+        expectedAttribution.modificationNotice = attribution.modificationNotice! + " " + WallpaperSourceAttribution.videoExportNotice
+        precondition(imported.sourceAttribution == expectedAttribution)
+
+        wallpaper.sourceAttribution = imported.sourceAttribution
+        let manifestLimit = 1_024 * 1_024
+        let baseManifest = try Data(contentsOf: destination.appendingPathComponent("manifest.json"))
+        wallpaper.metadata?.details = String(repeating: "a", count: manifestLimit - baseManifest.count)
+        let assetLimit: UInt64 = 512 * 1_024 * 1_024
+        let exactStaging = try stage("exact-limits", assetSize: assetLimit)
+        let exactDestination = root.appendingPathComponent("exact-limits.flua", isDirectory: true)
+        try publish(wallpaper, exactStaging, exactDestination)
+        let exactManifest = try Data(contentsOf: exactDestination.appendingPathComponent("manifest.json"))
+        precondition(exactManifest.count == manifestLimit)
+        let exactImport = try ScenePackage.inspect(exactDestination)
+        precondition(exactImport.sourceAttribution == expectedAttribution)
+
+        wallpaper.metadata?.details += "a"
+        try reject(wallpaper, "oversized-manifest", reason: "manifest is larger than 1 MB")
+        wallpaper.metadata?.details = ""
+        try reject(wallpaper, "oversized-asset", reason: "expanded size limit", assetSize: assetLimit + 1)
+        wallpaper.sourceAttribution?.modificationNotice?.append("a")
+        try reject(wallpaper, "oversized-notice", reason: "valid source and license details")
+        wallpaper.sourceAttribution = attribution
+        wallpaper.sourceAttribution?.sourceURL = "http://example.com/ocean"
+        try reject(wallpaper, "invalid-source", reason: "valid source and license details")
+        print("PASS: package exports preserve credits, round trip at the import limits and reject invalid staged packages")
     }
 
     struct Member {

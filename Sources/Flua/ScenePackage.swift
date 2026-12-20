@@ -6,6 +6,7 @@ import Darwin
 /// then call `cleanup()`. The original package is never changed.
 struct ScenePackageContents: @unchecked Sendable {
     let manifest: [String: Any]
+    let sourceAttribution: WallpaperSourceAttribution?
     let assetURL: URL?
     let rootURL: URL
     let sceneKind: String
@@ -20,11 +21,13 @@ struct ScenePackageContents: @unchecked Sendable {
 
 enum ScenePackageError: LocalizedError {
     case invalid(String)
+    case invalidExport(String)
     case unsupportedScene(String)
 
     var errorDescription: String? {
         switch self {
         case .invalid(let detail): return "This package could not be imported: \(detail)"
+        case .invalidExport(let detail): return "This package could not be exported: \(detail)"
         case .unsupportedScene(let kind):
             return "This \(kind) wallpaper needs an unsupported runtime. Add an image, video or supported video wallpaper package instead."
         }
@@ -112,13 +115,61 @@ struct ScenePackage {
             let rawTitle = (object["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = rawTitle?.isEmpty == false ? rawTitle! : source.deletingPathExtension().lastPathComponent
             let tags = (object["tags"] as? [String])?.joined(separator: ", ") ?? (object["tags"] as? String ?? "")
-            return ScenePackageContents(manifest: object, assetURL: asset, rootURL: root,
+            let attribution: WallpaperSourceAttribution?
+            if let encoded = object["sourceAttribution"] {
+                guard JSONSerialization.isValidJSONObject(encoded),
+                      let data = try? JSONSerialization.data(withJSONObject: encoded),
+                      let decoded = try? JSONDecoder().decode(WallpaperSourceAttribution.self, from: data),
+                      decoded.isValid else {
+                    throw ScenePackageError.invalid("sourceAttribution must contain valid source and license details.")
+                }
+                attribution = decoded
+            } else { attribution = nil }
+            return ScenePackageContents(manifest: object, sourceAttribution: attribution, assetURL: asset, rootURL: root,
                                         sceneKind: kind, title: title, tags: tags, temporaryDirectory: staging)
         } catch {
             if let staging { try? fm.removeItem(at: staging) }
             if let error = error as? ScenePackageError { throw error }
             throw ScenePackageError.invalid(error.localizedDescription)
         }
+    }
+
+    static func publishVideo(_ wallpaper: Wallpaper, duration: Double, thumbnailTime: Double,
+                             staging: URL, destination: URL) throws {
+        let metadata = wallpaper.metadata ?? SceneMetadata()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        var manifest: [String: Any] = [
+            "type": "video",
+            "title": wallpaper.title,
+            "details": metadata.details,
+            "categoryIdentifier": metadata.category,
+            "linkTitle": metadata.creditTitle,
+            "linkURL": metadata.creditURL,
+            "color": wallpaper.color,
+            "motionIntensity": wallpaper.motion,
+            "tags": normalizedTags(wallpaper.tags),
+            "files": ["asset": "asset.mp4", "largeThumbnail": "thumbnail.png"],
+            "thumbnailTimestamp": thumbnailTime,
+            "duration": duration,
+            "createdBy": version.map { "Flua \($0)" } ?? "Flua"
+        ]
+        if var attribution = wallpaper.sourceAttribution {
+            let exportNotice = WallpaperSourceAttribution.videoExportNotice
+            let existingNotice = attribution.modificationNotice ?? ""
+            if !existingNotice.contains(exportNotice) {
+                attribution.modificationNotice = existingNotice.isEmpty ? exportNotice : existingNotice + " " + exportNotice
+            }
+            let attributionData = try JSONEncoder().encode(attribution)
+            manifest["sourceAttribution"] = try JSONSerialization.jsonObject(with: attributionData)
+        }
+        try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+            .write(to: staging.appendingPathComponent("manifest.json"))
+        do {
+            _ = try inspect(staging)
+        } catch ScenePackageError.invalid(let detail) {
+            throw ScenePackageError.invalidExport(detail)
+        }
+        try fm.moveItem(at: staging, to: destination)
     }
 
     private static func canonicalExisting(_ url: URL) throws -> URL {

@@ -21,7 +21,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 - **F08** Stop accepting imports and package exports during Quit. Wait for active transfers to finish or cancel and clean up before exit. Test that interrupted transfers leave no uncommitted copies or staging files.
 - **F09** Check whether the exact bundle being replaced is running and ask the user to quit it before retrying. Test that unrelated Flua copies stay running and a live target is never replaced.
 - **F10** Track original catalog downloads separately from publisher credit. Deduplicate and repair only known originals, preserve edited variants and test libraries with legacy entries, missing files and both variants and originals.
-- **F11** Validate staged package exports with the importer’s size and attribution checks before publishing them. Preserve credits, use the bundle version and test successful round trips and rejected exports at the limits.
 - **F12** Validate thumbnail origins before showing catalog cards and fetch images through the bounded HTTPS policy. Test that initial requests and redirects stay within the publisher’s allowed hosts.
 - **F13** Skip scheduled native Apply when the wallpaper and mode stay the same. Preserve playlist timing and manual reapply, and test repeated advancement with one eligible item.
 - **F14** Assemble app and extension release bundles in fresh, build-owned directories and replace outputs after validation. Test that obsolete files from prior or failed builds stay out of the archive.

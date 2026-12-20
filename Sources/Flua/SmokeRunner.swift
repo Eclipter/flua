@@ -1397,6 +1397,22 @@ enum SmokeRunner {
             try await Library.exportPackage(attributedVideo, source: videoURL, destination: packageURL)
             let manifestURL = packageURL.appendingPathComponent("manifest.json")
             var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as! [String: Any]
+            let bundleVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            results["packageBundleVersion"] = bundleVersion != nil && manifest["createdBy"] as? String == bundleVersion.map { "Flua \($0)" }
+            var oversizedPackage = attributedVideo
+            oversizedPackage.metadata?.details = String(repeating: "a", count: 1_024 * 1_024)
+            let rejectedPackageURL = out.appendingPathComponent("Rejected.flua", isDirectory: true)
+            let rejectedOversizedManifest: Bool
+            do {
+                try await Library.exportPackage(oversizedPackage, source: videoURL, destination: rejectedPackageURL)
+                rejectedOversizedManifest = false
+            } catch ScenePackageError.invalidExport(let detail) {
+                rejectedOversizedManifest = detail.contains("manifest is larger than 1 MB")
+            }
+            let outputNames = try FileManager.default.contentsOfDirectory(atPath: out.path)
+            results["packageRejectionCleanup"] = rejectedOversizedManifest
+                && !outputNames.contains(rejectedPackageURL.lastPathComponent)
+                && !outputNames.contains { $0.hasPrefix(".flua-package-") }
             manifest["width"] = 99999
             manifest["height"] = 99999
             manifest["duration"] = 99999

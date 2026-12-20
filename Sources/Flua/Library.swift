@@ -821,17 +821,7 @@ import UniformTypeIdentifiers
                     } else { package = nil }
                     defer { package?.cleanup() }
                     guard !Task.isCancelled else { break }
-                    let packageAttribution: WallpaperSourceAttribution?
-                    if let manifestAttribution = package?.manifest["sourceAttribution"] {
-                        guard JSONSerialization.isValidJSONObject(manifestAttribution),
-                              let data = try? JSONSerialization.data(withJSONObject: manifestAttribution),
-                              let decoded = try? JSONDecoder().decode(WallpaperSourceAttribution.self, from: data),
-                              decoded.isValid else {
-                            throw ScenePackageError.invalid("sourceAttribution must contain valid source and license details.")
-                        }
-                        packageAttribution = decoded
-                    } else { packageAttribution = nil }
-                    let attribution = sourceAttribution ?? packageAttribution
+                    let attribution = sourceAttribution ?? package?.sourceAttribution
                     if let attribution {
                         guard self.pendingCatalogImports.insert(attribution.catalogItemID).inserted else {
                             failures.append("\(url.lastPathComponent): This wallpaper is already being added.")
