@@ -82,13 +82,37 @@ Settings → About reads the app version from its bundle, uses the README descri
 
 Keep the development version between releases. Git commits identify source changes. Run `make release` only when the user explicitly requests a release. Each successful invocation increments the patch version and build number in both source plists before building and packaging. The version changes remain in the working tree for review and commit. Minor or major version changes require a separate explicit decision.
 
-Before cutting a release, verify `make test`, `make build` and `make wallpaper-test` for its source revision. If the [Apple Silicon validation workflow](../.github/workflows/macos.yml) has no passing run for that revision, run all three commands locally on Apple Silicon with macOS and SDK versions 27 or later. Record the revision, macOS and SDK versions, and results in the release verification log.
+Before cutting a release, verify `make test`, `make build` and `make wallpaper-test` for its source revision. If the [Flua CI macOS job](../.github/workflows/ci.yml) has no passing run for that revision, run all three commands locally on Apple Silicon with macOS and SDK versions 27 or later. Record the revision, macOS and SDK versions, and results in the release verification log.
 
 Release builds ignore `FLUA_APP_PATH`, `FLUA_CATALOG_PATH` and `FLUA_WALLPAPER_IDENTIFIER` overrides so the archive contains the standard app and library configuration. Both `make build` and the release command assemble and validate fresh bundles before replacing build outputs. An existing destination must have the same bundle identity as the new output. Releases use a fresh SwiftPM scratch directory and archive their own validated app bundle. A successful release updates `build/Flua.app`, `dist/Flua.zip` and the signed `dist/appcast.xml`. The build verifies the downloaded Sparkle archive against its pinned SHA-256 digest. A failure restores the source version files and preserves the previous release assets. The command does not commit, tag, publish or notarize anything.
 
 Release signing uses the `local.flua.desktop` Sparkle key in the maintainer’s login Keychain. Its public key is in `Resources/Updates.plist`. Keep an encrypted offline backup of the private key. On a new release Mac, import the existing backup with `"$(./scripts/sparkle.sh)/bin/generate_keys" --account local.flua.desktop -f /path/to/private-key-backup`. The same tool exports the key with `-x` to a new file. Keep that file out of Git and out of the release assets. If the key is lost, existing ad-hoc builds need a manual reinstall to trust a new key.
 
-Create a draft GitHub Release with the matching `v<version>` tag, attach both files unchanged, then publish it as the latest release. Flua reads `appcast.xml` from the latest release, and the feed points to `Flua.zip` at its specific version tag. Preserve published tags and assets and publish changes under a new version.
+### Submit a release
+
+Only submit a release on explicit request. Start on a clean, up-to-date `main`. After `make release`, review both version changes, verify the archive and run `make lint`. Keep the Sparkle key on the Mac. Use the following commands with an authenticated GitHub CLI and English release notes in `$notes` (a file outside the checkout). Stop if any step fails.
+
+```sh
+(
+    set -e
+    version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+    tag="v$version"
+    checksums=$(shasum -a 256 dist/Flua.zip dist/appcast.xml)
+    git add Resources/Info.plist Sources/WallpaperExtension/Info.plist
+    git commit -m "chore: release Flua $version" -m "$checksums"
+    git tag -m "Flua $version" "$tag"
+    git push origin "refs/tags/$tag"
+    gh release create "$tag" dist/Flua.zip dist/appcast.xml \
+        --draft --verify-tag --title "Flua $version" --notes-file "$notes"
+    git push origin main
+)
+```
+
+Push `main` last, with the release commit at its tip. The tag makes the commit available for the draft without starting CI. The branch push starts the Linux and macOS jobs. Only a release push to `main` can run the publication job after both succeed. It checks the tag's commit, the app version and the uploaded SHA-256 digests against the release commit. Keep the subject and checksum lines exactly as generated above. The job publishes the draft as Latest only if its version is newer than the current release. Flua reads `appcast.xml` from Latest and downloads `Flua.zip` from the versioned tag.
+
+Failed or cancelled checks leave the draft unpublished. For a transient failure, rerun failed jobs on the same commit. If code changes are needed, prepare a new version on explicit request. Never move published tags, replace published assets or publish manually to bypass CI. Check the result with `gh run list --commit "$(git rev-parse HEAD)"` and `gh release view "$tag"` (set `tag` to the submitted tag in your shell). Test the publication guard offline with `python3 Tests/Scripts/PublishTests.py`.
+
+### Verify the updater
 
 Use `make build` to inspect the updater without bumping versions or signing release assets. Use a disposable app and library for update verification. Keep the test bundle identifier and feed separate from production. The updater skips automated verification launches, including smoke, startup, preview, scroll and accessibility checks. Ordinary `--data-dir` launches keep it enabled. A disposable catalog bound at build time can keep a test relaunch on the same isolated library. An update can stop the old wallpaper extension while macOS still considers its session active. At launch and when the monitored provider exits, Flua checks whether the native store still has a Flua choice and the provider executable for the current bundle is missing from the process list. If both checks hold, it ensures provider registration and reloads WallpaperAgent without writing wallpaper choices. For a live check, keep Flua running, terminate only the disposable provider and confirm that the replacement renders. Repeat with the replacement PID, then verify that Stop leaves playback stopped.
 
@@ -114,7 +138,7 @@ Keep media and account information out of the repository. Test model/import chan
 
 The focus test keeps its AppKit window hidden. It sets the first responder explicitly and posts window notifications to check that controls lose focus while text editing continues.
 
-The GitHub **Apple Silicon validation** workflow runs `make test`, `make build` and `make wallpaper-test` on pushes and pull requests. It uses the standard GitHub-hosted `xcode-27` runner with arm64, macOS 27 and a macOS 27 SDK. Keep pull-request checks on GitHub-hosted runners so untrusted code stays off developer and release machines. [Runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+GitHub **Flua CI** runs on branch pushes and pull requests. It skips tags and changes confined to `docs/**` and Markdown files. The macOS job runs `make test`, `make build` and `make wallpaper-test` in sequence. It uses the standard GitHub-hosted `xcode-27` runner with arm64, macOS 27 and a macOS 27 SDK. Keep pull-request checks on GitHub-hosted runners so untrusted code stays off developer and release machines. [Runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 `make wallpaper-test` also verifies the boxed download-status reply over XPC. It does not register or select a wallpaper. Real-host playback and file-access checks use disposable containing apps, following the [provider verification and restoration procedure](../Sources/WallpaperExtension/README.md#playback-scoped-files-and-restoration). Keep their source copies, fixtures, local settings snapshots and logs outside Git.
 
@@ -153,7 +177,7 @@ On 2026-10-25, the user reported that the sluggish wallpaper-grid rearrangement 
 
 Keep Swift source hand-formatted in the surrounding style: four spaces per block level, with aligned continuation lines allowed. Use UTF-8, LF line endings, a final newline for nonempty files, no tabs and no trailing spaces. `.editorconfig` supplies the editor settings. There is no hard line-length limit; wrap long expressions for readability during review.
 
-Run `make lint` before committing. It checks every tracked `*.swift` file, including `Package.swift` and tests, without modifying files. Stage newly added files first so Git includes them in the check. Deleted files are skipped. The GitHub **Swift formatting policy** workflow runs this target with `SHELL=/bin/sh` on Linux and its disposable-fixture regression tests on pushes and pull requests. Run the checker tests locally with `python3 Tests/Scripts/LintTests.py`.
+Run `make lint` before committing. It checks every tracked `*.swift` file, including `Package.swift` and tests, without modifying files. Stage newly added files first so Git includes them in the check. Deleted files are skipped. The **Flua CI** lint job runs this target with `SHELL=/bin/sh` on Linux alongside the checker and release publication tests. Run the checker tests locally with `python3 Tests/Scripts/LintTests.py`.
 
 The automated gate enforces encoding and whitespace only; block indentation, continuation alignment and wrapping remain code-review checks. Apple `swift-format` is not the project formatter: its broader rewrites differ substantially from existing source. Do not apply it across the repository or mix cosmetic reformatting into correctness fixes.
 

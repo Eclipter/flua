@@ -35,6 +35,7 @@
 - Do not edit generated `.build/`, `build/`, `dist/`, or `Sources/WallpaperExtension/Built/` artifacts.
 - Do not push, notarize, or register login items unless explicitly requested.
 - Run `make release` only when the user explicitly requests a release. It increments the app and wallpaper extension patch version and build number, builds the app and creates `dist/Flua.zip`. Never run it as routine implementation, verification, or task completion; keep versions unchanged during ordinary development.
+- For an explicitly requested publication, follow [Submit a release](docs/DEVELOPMENT.md#submit-a-release). Commit the signed asset checksums, push the version tag, upload the draft, then push the release commit to `main` last. Only GitHub Actions publishes after both CI jobs pass. Never publish manually or substitute local checks for that gate.
 - Reversible OS integration checks are authorized when needed to implement or verify the requested task, including temporary registration, selection and activation of the wallpaper provider. No separate confirmation is needed for these checks. Use disposable fixtures, record the affected system settings and establish a rollback procedure before changing them, then restore the previous settings and registration state on completion or failure. Ask before irreversible changes or when reliable restoration cannot be established.
 
 ## Git history

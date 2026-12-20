@@ -1,0 +1,65 @@
+name: Flua CI
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['docs/**', '**/*.md']
+  pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the policy checker
+        run: python3 Tests/Scripts/LintTests.py
+      - name: Check Swift whitespace
+        run: make lint SHELL=/bin/sh
+      - name: Test release publication
+        run: python3 Tests/Scripts/PublishTests.py
+
+  macos:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the macOS toolchain
+        run: |
+          architecture=$(uname -m)
+          os=$(sw_vers -productVersion)
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          printf 'Architecture: %s\nmacOS: %s\nmacOS SDK: %s\n' "$architecture" "$os" "$sdk"
+          swift --version
+          test "$architecture" = arm64
+          test "${os%%.*}" -ge 27
+          test "${sdk%%.*}" -ge 27
+      - name: Run application tests
+        run: make test
+      - name: Build the app
+        run: make build
+      - name: Run wallpaper provider tests
+        run: make wallpaper-test
+
+  publish:
+    needs: [lint, macos]
+    concurrency: publish-release
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'chore: release Flua ')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Publish the signed draft for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-release.py
