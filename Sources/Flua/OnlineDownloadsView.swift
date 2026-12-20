@@ -33,11 +33,11 @@ final class OnlineDownloadCoordinator: ObservableObject {
     }
 
     func start(_ item: OnlineWallpaper, library: Library) {
-        guard transferTasks[item.id] == nil, importTasks[item.id] == nil,
+        guard !library.isQuitting, transferTasks[item.id] == nil, importTasks[item.id] == nil,
               !isDownloaded(item, library: library) else { return }
         cancelled.remove(item.id)
         states[item.id] = .downloading(nil)
-        transferTasks[item.id] = Task { @MainActor [weak self, weak library] in
+        transferTasks[item.id] = library.startMediaTransfer { [weak self, weak library] in
             guard let self, let library else { return }
             let downloader = OnlineWallpaperDownload()
             var downloadedFile: URL?
@@ -80,7 +80,8 @@ final class OnlineDownloadCoordinator: ObservableObject {
             } catch {
                 if let downloadedFile { try? FileManager.default.removeItem(at: downloadedFile) }
                 self.transferTasks.removeValue(forKey: item.id)
-                self.states[item.id] = self.cancelled.contains(item.id) ? .ready : .failed(error.localizedDescription)
+                self.states[item.id] = Task.isCancelled || self.cancelled.contains(item.id)
+                    ? .ready : .failed(error.localizedDescription)
                 self.cancelled.remove(item.id)
             }
         }
@@ -115,7 +116,7 @@ struct OnlineDownloadsView: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Import…") { library.chooseMedia() }
-                    .fluaProminentButton().disabled(library.importing)
+                    .fluaProminentButton().disabled(library.importing || library.isQuitting)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
@@ -305,6 +306,7 @@ struct OnlineDownloadsView: View {
         case .ready:
             Button("Add Clip to Library") { downloads.start(item, library: library) }
                 .buttonStyle(FluaGlassButtonStyle(clear: true))
+                .disabled(library.isQuitting)
         case .downloading(let progress):
             HStack(spacing: 8) {
                 if let progress { ProgressView(value: progress).frame(width: 80) }

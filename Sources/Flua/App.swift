@@ -500,12 +500,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminationReady { return .terminateNow }
         guard !terminationPending else { return .terminateCancel }
         terminationPending = true
+        let library = AppContext.library
+        library.beginMediaShutdown()
         Task { @MainActor in
-            if let warning = await AppContext.library.finishNativeWork() {
+            await library.finishMediaTransfers()
+            if let warning = await library.finishNativeWork() {
                 Self.unfinishedWallpaperAlert(warning).runModal()
             }
             terminationReady = true
@@ -839,6 +842,7 @@ struct LibraryView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $ui.dragOver) { providers in
+            guard !library.isQuitting else { return false }
             Task { @MainActor in await library.importDroppedFiles(providers) }
             return !providers.isEmpty
         }
@@ -962,7 +966,7 @@ struct LibraryView: View {
                 }
                 if library.section != "downloads" {
                     Button { library.chooseMedia() } label: { Label(library.importing ? "Importing…" : "Import…", systemImage: "plus") }
-                        .disabled(library.importing)
+                        .disabled(library.importing || library.isQuitting)
                         .fluaProminentButton().tint(library.accentOverride)
                 }
             }
@@ -1024,7 +1028,10 @@ struct LibraryView: View {
                 if w.kind == "video", let source = library.disk.url(for: w) {
                     Button("Edit Video…") { VideoEditorWindow.open(wallpaper: library.state.item(w.id) ?? w, source: source, library: library) }
                 }
-                if w.file != nil { Button("Export Wallpaper…") { library.choosePackageExport(w) } }
+                if w.file != nil {
+                    Button("Export Wallpaper…") { library.choosePackageExport(w) }
+                        .disabled(library.isQuitting)
+                }
                 Menu("Add to Playlist") {
                     ForEach(library.state.playlists) { p in
                         Button((p.items.contains(w.id) ? "✓ " : "") + p.name) { library.toggleInPlaylist(w.id, p.id) }

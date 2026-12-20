@@ -1420,6 +1420,9 @@ enum SmokeRunner {
             results["packageRejectionCleanup"] = rejectedOversizedManifest
                 && !outputNames.contains(rejectedPackageURL.lastPathComponent)
                 && !outputNames.contains { $0.hasPrefix(".flua-package-") }
+            let quitPackageExport = try await verifyPackageExportShutdown(wallpaper: attributedVideo, source: videoURL, output: out)
+            results["quitPackageExport"] = quitPackageExport
+            if !quitPackageExport { failures.append("quitPackageExport") }
             manifest["width"] = 99999
             manifest["height"] = 99999
             manifest["duration"] = 99999
@@ -2209,6 +2212,50 @@ enum SmokeRunner {
         window.appearance = original
         window.contentView?.appearance = originalContentAppearance
     }
+    @MainActor private static func verifyPackageExportShutdown(wallpaper: Wallpaper, source: URL, output: URL) async throws -> Bool {
+        let directory = output.appendingPathComponent("QuitPackageExport", isDirectory: true)
+        let library = try Library(root: directory.appendingPathComponent("Library"), systemPlaybackEnabled: false)
+        library.tick?.invalidate()
+        let destination = directory.appendingPathComponent("Interrupted.flua")
+        let originalSource = try Data(contentsOf: source)
+        var resumeWriter: CheckedContinuation<Void, Never>?
+        guard let transfer = library.startPackageExport(wallpaper, source: source, destination: destination, writeVideo: { session, source, asset in
+            try await VideoTools.export(session, source: source, destination: asset)
+            await withCheckedContinuation { resumeWriter = $0 }
+        }) else { return false }
+        let deadline = Date().addingTimeInterval(20)
+        while resumeWriter == nil && Date() < deadline { await pause(0.01) }
+        guard let resumeWriter else {
+            library.beginMediaShutdown()
+            await library.finishMediaTransfers()
+            return false
+        }
+
+        let fm = FileManager.default
+        let stagingNames = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+        let staging = stagingNames.first { $0.hasPrefix(".flua-package-") }
+        let copiedAssetExists = staging.map {
+            fm.fileExists(atPath: directory.appendingPathComponent($0).appendingPathComponent("asset.mp4").path)
+        } ?? false
+        library.beginMediaShutdown()
+        let rejected = library.startPackageExport(wallpaper, source: source, destination: destination) == nil
+        var drainStarted = false
+        var drainFinished = false
+        let drain = Task {
+            drainStarted = true
+            await library.finishMediaTransfers()
+            drainFinished = true
+        }
+        while !drainStarted { await Task.yield() }
+        let wasWaitingForCleanup = !drainFinished && transfer.isCancelled
+        resumeWriter.resume()
+        await drain.value
+        let remaining = try fm.contentsOfDirectory(atPath: directory.path)
+        return copiedAssetExists && rejected && wasWaitingForCleanup && drainFinished
+            && !remaining.contains { $0.hasPrefix(".flua-package-") || $0.hasSuffix(".flua") }
+            && (try? Data(contentsOf: source)) == originalSource
+    }
+
     private struct DownloadStatusCatalog: OnlineCatalogPageLoading {
         let item: OnlineWallpaper
 

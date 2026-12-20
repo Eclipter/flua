@@ -20,6 +20,7 @@ import UniformTypeIdentifiers
     var mirrorDisplays = onlineMirrorDisplays()
     @Published var error: String?
     @Published var importing = false
+    @Published private(set) var isQuitting = false
     @Published var importNotice: String?
     private(set) var lastImportIDs: [String] = []
     @Published var nativeSetupBusy = false {
@@ -54,7 +55,8 @@ import UniformTypeIdentifiers
     private var stoppedNativeDisplays = Set<String>()
     private var pendingNativeAssignmentDisplays = Set<String>()
     private var pendingNativeEdits: [String: UUID] = [:]
-    var importTasks = Set<UUID>()
+    private var importTasks = Set<UUID>()
+    private var mediaTransferTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingCatalogImports = Set<String>()
     var onChange: (() -> Void)?
     var mediaInspectionLoader: @Sendable (URL, String, Double) async -> MediaInspection = {
@@ -817,6 +819,7 @@ import UniformTypeIdentifiers
     private weak var activeOpenPanel: NSOpenPanel?
 
     func chooseMedia(playlistID: String? = nil) {
+        guard !isQuitting else { return }
         if let existing = activeOpenPanel, existing.isVisible {
             existing.orderFront(nil)
             return
@@ -842,6 +845,7 @@ import UniformTypeIdentifiers
     @MainActor func importDroppedFiles(_ providers: [NSItemProvider]) async {
         var urls: [URL] = []
         for provider in providers {
+            guard !isQuitting else { return }
             let url: URL? = await withCheckedContinuation { continuation in
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
             }
@@ -849,6 +853,35 @@ import UniformTypeIdentifiers
         }
         if !urls.isEmpty { importMedia(urls) }
     }
+    @discardableResult
+    func startMediaTransfer(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard !isQuitting else { return nil }
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer { self?.mediaTransferTasks.removeValue(forKey: id) }
+            await operation()
+        }
+        mediaTransferTasks[id] = task
+        return task
+    }
+
+    func beginMediaShutdown() {
+        isQuitting = true
+        activeOpenPanel?.cancel(nil)
+        for task in mediaTransferTasks.values { task.cancel() }
+    }
+
+    func finishMediaTransfers() async {
+        for task in mediaTransferTasks.values { await task.value }
+    }
+
+    private func removeUncommittedCopies(_ files: [URL]) {
+        let referencedFiles = Set(state.wallpapers.compactMap(\.file))
+        for file in files where !referencedFiles.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     func hasCatalogDownload(_ itemID: String) -> Bool {
         state.wallpapers.contains { wallpaper in
             guard wallpaper.originalCatalogItemID == itemID, let file = disk.url(for: wallpaper) else { return false }
@@ -860,6 +893,7 @@ import UniformTypeIdentifiers
     func importMedia(_ urls: [URL], playlistID: String? = nil,
                      catalogDownload: WallpaperSourceAttribution? = nil, titleOverride: String? = nil,
                      completion: (([String], String?) -> Void)? = nil) -> Task<Void, Never>? {
+        guard !isQuitting else { completion?([], "Flua is quitting."); return nil }
         guard !saveBlocked else { error = LibraryError.invalidLibrary.localizedDescription; completion?([], error); return nil }
         let originalCatalogItemID = catalogDownload?.catalogItemID
         if let originalCatalogItemID, hasCatalogDownload(originalCatalogItemID) {
@@ -867,9 +901,7 @@ import UniformTypeIdentifiers
             return nil
         }
         let taskID = UUID()
-        importTasks.insert(taskID)
-        importing = true
-        let task = Task { @MainActor [weak self] in
+        let task = startMediaTransfer { [weak self] in
             guard let self else { return }
             var failures: [String] = []
             var addedIDs: [String] = []
@@ -1001,6 +1033,11 @@ import UniformTypeIdentifiers
             }
             self.importTasks.remove(taskID)
             self.importing = !self.importTasks.isEmpty
+            if Task.isCancelled {
+                self.removeUncommittedCopies(createdFiles)
+                completion?([], nil)
+                return
+            }
             let previousState = self.state
             for (id, staged) in Array(pendingRepairs) {
                 guard let index = self.state.wallpapers.firstIndex(where: { $0.id == id }) else {
@@ -1048,10 +1085,7 @@ import UniformTypeIdentifiers
                 }
             } else {
                 self.state = previousState
-                let referencedFiles = Set(previousState.wallpapers.compactMap(\.file))
-                for file in createdFiles where !referencedFiles.contains(file.lastPathComponent) {
-                    try? FileManager.default.removeItem(at: file)
-                }
+                self.removeUncommittedCopies(createdFiles)
                 self.lastImportIDs = []
                 self.importNotice = nil
                 self.onChange?()
@@ -1061,6 +1095,10 @@ import UniformTypeIdentifiers
             for id in reservedCatalogIDs { self.pendingCatalogImports.remove(id) }
             reservedCatalogIDs.removeAll()
             completion?(addedIDs, persisted ? failures.first : (self.error ?? "The wallpaper could not be saved to the library."))
+        }
+        if task != nil {
+            importTasks.insert(taskID)
+            importing = true
         }
         return task
     }

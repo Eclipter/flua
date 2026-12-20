@@ -286,14 +286,15 @@ struct VideoEditorView: View {
 
 extension Library {
     @MainActor func choosePackageExport(_ wallpaper: Wallpaper) {
-        guard let source = disk.url(for: wallpaper) else { return }
+        guard !isQuitting, let source = disk.url(for: wallpaper) else { return }
         let panel = NSSavePanel()
         if wallpaper.kind == "image" {
             panel.nameFieldStringValue = wallpaper.title + "." + source.pathExtension
             panel.message = "Export a copy of this wallpaper image."
             panel.begin { [weak self] response in
+                guard let self, !self.isQuitting else { return }
                 do { try ImageExport.copy(source: source, destination: panel.url, savePanelAccepted: response == .OK) }
-                catch { self?.error = error.localizedDescription }
+                catch { self.error = error.localizedDescription }
             }
             return
         }
@@ -301,14 +302,29 @@ extension Library {
         panel.message = "Export a folder containing the edited video, a thumbnail and a portable wallpaper manifest."
         panel.begin { [weak self] response in
             guard response == .OK, let destination = panel.url else { return }
-            Task { @MainActor in
-                guard let self else { return }
-                do { try await Self.exportPackage(wallpaper, source: source, destination: destination); self.activity = "Exported \(destination.lastPathComponent)." }
-                catch { self.error = error.localizedDescription }
+            self?.startPackageExport(wallpaper, source: source, destination: destination)
+        }
+    }
+
+    typealias PackageVideoWriter = @MainActor (AVAssetExportSession, URL, URL) async throws -> Void
+
+    @discardableResult
+    func startPackageExport(_ wallpaper: Wallpaper, source: URL, destination: URL,
+                            writeVideo: @escaping PackageVideoWriter = VideoTools.export) -> Task<Void, Never>? {
+        startMediaTransfer { [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.exportPackage(wallpaper, source: source, destination: destination, writeVideo: writeVideo)
+                self.activity = "Exported \(destination.lastPathComponent)."
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
     }
-    static func exportPackage(_ wallpaper: Wallpaper, source: URL, destination: URL) async throws {
+
+    static func exportPackage(_ wallpaper: Wallpaper, source: URL, destination: URL,
+                              writeVideo: PackageVideoWriter = VideoTools.export) async throws {
+        try Task.checkCancellation()
         let fm = FileManager.default
         guard !fm.fileExists(atPath: destination.path) else { throw CocoaError(.fileWriteFileExists) }
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".flua-package-" + UUID().uuidString, isDirectory: true)
@@ -318,11 +334,14 @@ extension Library {
         let edit = wallpaper.videoEdit ?? VideoEdit(end: duration)
         let session = try await VideoTools.exporter(source: source, edit: edit)
         let video = staging.appendingPathComponent("asset.mp4")
-        try await VideoTools.export(session, source: source, destination: video)
+        try Task.checkCancellation()
+        try await writeVideo(session, source, video)
+        try Task.checkCancellation()
         let clip = try VideoTools.range(edit, duration: duration)
         // Exported video starts at zero; map the source thumbnail to its new timeline.
         let thumbnailTime = min(max(0, edit.thumbnail - edit.start), max(0, clip.duration.seconds - 1.0 / 600))
         try await VideoTools.thumbnail(source: video, time: thumbnailTime).write(to: staging.appendingPathComponent("thumbnail.png"))
+        try Task.checkCancellation()
         try ScenePackage.publishVideo(wallpaper, duration: clip.duration.seconds, thumbnailTime: thumbnailTime,
                                       staging: staging, destination: destination)
     }

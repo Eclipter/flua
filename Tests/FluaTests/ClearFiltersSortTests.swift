@@ -246,6 +246,7 @@ actor ImportInspectionGate {
         try await sourceDownloadDuplicateTests(dir.appendingPathComponent("online-download-import", isDirectory: true))
         try await sourceDownloadProvenanceTests(dir.appendingPathComponent("online-download-provenance", isDirectory: true))
         try await pendingImportCommitTests(dir.appendingPathComponent("pending-import-commit", isDirectory: true))
+        try await interruptedImportTests(dir.appendingPathComponent("interrupted-import", isDirectory: true))
 
         try stopRoutingFailureTests(dir.appendingPathComponent("stop-routing", isDirectory: true))
 
@@ -976,6 +977,59 @@ actor ImportInspectionGate {
         precondition(batchDuplicates.count == 1 && duplicateLibrary.lastImportIDs.count == 1,
             "Staging admitted the same catalog item twice in one batch")
         print("PASS: pending imports stay out of intervening saves and failed commits preserve referenced media")
+    }
+
+    @MainActor
+    static func interruptedImportTests(_ root: URL) async throws {
+        let fm = FileManager.default
+        let library = try Library(root: root.appendingPathComponent("Library", isDirectory: true), systemPlaybackEnabled: false)
+        library.tick?.invalidate()
+        precondition(library.save())
+        let originalIDs = library.state.wallpapers.map(\.id)
+        let first = root.appendingPathComponent("first.mov")
+        try await writeVideoFixture(first)
+        let second = root.appendingPathComponent("second.png")
+        let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let bitmap = NSBitmapImageRep(cgImage: context.makeImage()!)
+        try bitmap.representation(using: .png, properties: [:])!.write(to: second)
+        let firstBytes = try Data(contentsOf: first)
+        let secondBytes = try Data(contentsOf: second)
+        let gate = ImportInspectionGate()
+        library.mediaInspectionLoader = { url, kind, thumbnail in
+            if kind == "image" { await gate.hold() }
+            return await MediaInspection.load(url: url, kind: kind, thumbnail: thumbnail)
+        }
+
+        var imported: [String]?
+        let task = library.importMedia([first, second]) { ids, _ in imported = ids }!
+        await gate.waitUntilStarted()
+        let stagedFiles = try fm.contentsOfDirectory(atPath: library.disk.assets.path)
+        precondition(stagedFiles.count == 2)
+        library.beginMediaShutdown()
+        precondition(library.isQuitting && task.isCancelled)
+        var rejectedImport: [String]?
+        let late = library.importMedia([first]) { ids, _ in rejectedImport = ids }
+        precondition(late == nil && rejectedImport == [])
+        var drainStarted = false
+        var drainFinished = false
+        let drain = Task {
+            drainStarted = true
+            await library.finishMediaTransfers()
+            drainFinished = true
+        }
+        while !drainStarted { await Task.yield() }
+        precondition(!drainFinished, "Quit finished before the active import ended")
+        await gate.release()
+        await drain.value
+        precondition(drainFinished && !library.importing)
+        let savedIDs = try library.disk.load().wallpapers.map(\.id)
+        precondition(imported == [] && savedIDs == originalIDs,
+                     "Cancelled import published an unfinished batch")
+        let files = try fm.contentsOfDirectory(atPath: library.disk.assets.path)
+        precondition(files.isEmpty, "Cancelled import left staged copies")
+        precondition((try? Data(contentsOf: first)) == firstBytes && (try? Data(contentsOf: second)) == secondBytes)
+        print("PASS: Quit rejects new imports and waits for cancellation to remove every uncommitted copy")
     }
 
     @MainActor
