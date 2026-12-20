@@ -10,6 +10,16 @@ enum OnlineWallpaperSource: String, CaseIterable, Hashable, Identifiable, Sendab
 
     var id: String { rawValue }
 
+    var thumbnailHosts: Set<String> {
+        switch self {
+        case .dareful: return ["dareful.com", "www.dareful.com"]
+        case .isoRepublic: return ["isorepublic.com", "www.isorepublic.com"]
+        case .cuteStockFootage: return ["cutestockfootage.com", "www.cutestockfootage.com"]
+        case .nasaSVS: return ["svs.gsfc.nasa.gov"]
+        case .grandCanyonNPS, .joshuaTreeNPS: return ["nps.gov", "www.nps.gov"]
+        }
+    }
+
     var title: String {
         switch self {
         case .dareful: return "Dareful"
@@ -66,16 +76,33 @@ struct OnlineWallpaper: Identifiable, Equatable, Sendable {
                                    modificationNotice: modificationNotice)
     }
 
+    private var provider: OnlineWallpaperSource? {
+        OnlineWallpaperSource.allCases.first { $0.title == sourceName }
+    }
+
+    func hasTrustedThumbnail(from source: OnlineWallpaperSource) -> Bool {
+        sourceName == source.title
+            && Self.isHTTPS(thumbnailURL)
+            && source.thumbnailHosts.contains(thumbnailURL.host?.lowercased() ?? "")
+    }
+
+    @MainActor
+    func fetchThumbnail(configuration: URLSessionConfiguration = .ephemeral) async throws -> Data {
+        let hosts = provider?.thumbnailHosts ?? []
+        return try await BoundedHTTPSDataRequest(maximumBytes: 8_000_000, allowedHosts: hosts)
+            .fetch(thumbnailURL, configuration: configuration)
+    }
+
     func validate() throws {
-        let provider = OnlineWallpaperSource.allCases.first { $0.title == sourceName }
         let legacyBundledItem = OnlineCatalog.items.contains(self)
         guard !id.isEmpty, !title.isEmpty, !sourceName.isEmpty, !creator.isEmpty,
               !licenseName.isEmpty,
               previewMode.isValid,
               ["mp4", "mov", "m4v"].contains(fileExtension.lowercased()),
-              [sourceURL, licenseURL, thumbnailURL].allSatisfy(Self.isHTTPS),
+              [sourceURL, licenseURL].allSatisfy(Self.isHTTPS),
+              let provider, hasTrustedThumbnail(from: provider),
               downloadRoute.isValid,
-              (legacyBundledItem || (provider.map { validatesOrigin($0) } ?? false)),
+              (legacyBundledItem || validatesOrigin(provider)),
               (Self.isHTTPS(previewURL) || (legacyBundledItem && previewURL.isFileURL && previewURL.pathExtension.lowercased() == "mp4")) else {
             throw OnlineWallpaperError.invalidCatalogItem
         }
@@ -88,38 +115,31 @@ struct OnlineWallpaper: Identifiable, Equatable, Sendable {
               let licenseHost = licenseURL.host?.lowercased() else { return false }
         let expectedSourceHosts: Set<String>
         let expectedDownloadHosts: Set<String>
-        let expectedThumbnailHosts: Set<String>
         let expectedPathPrefix: String
         switch provider {
         case .dareful:
             expectedSourceHosts = ["dareful.com", "www.dareful.com"]
             expectedDownloadHosts = ["stream.mux.com"]
-            expectedThumbnailHosts = ["dareful.com", "www.dareful.com"]
             expectedPathPrefix = "/"
         case .isoRepublic:
             expectedSourceHosts = ["isorepublic.com", "www.isorepublic.com"]
             expectedDownloadHosts = ["isorepublic.com", "www.isorepublic.com"]
-            expectedThumbnailHosts = ["isorepublic.com", "www.isorepublic.com"]
             expectedPathPrefix = "/video/"
         case .cuteStockFootage:
             expectedSourceHosts = ["cutestockfootage.com", "www.cutestockfootage.com"]
             expectedDownloadHosts = ["player.vimeo.com", "vod-progressive-ak.vimeocdn.com"]
-            expectedThumbnailHosts = ["cutestockfootage.com", "www.cutestockfootage.com"]
             expectedPathPrefix = "/stock-footage/"
         case .nasaSVS:
             expectedSourceHosts = ["svs.gsfc.nasa.gov"]
             expectedDownloadHosts = ["svs.gsfc.nasa.gov"]
-            expectedThumbnailHosts = ["svs.gsfc.nasa.gov"]
             expectedPathPrefix = "/"
         case .grandCanyonNPS:
             expectedSourceHosts = ["nps.gov", "www.nps.gov"]
             expectedDownloadHosts = ["nps.gov", "www.nps.gov"]
-            expectedThumbnailHosts = ["nps.gov", "www.nps.gov"]
             expectedPathPrefix = "/grca/"
         case .joshuaTreeNPS:
             expectedSourceHosts = ["nps.gov", "www.nps.gov"]
             expectedDownloadHosts = ["nps.gov", "www.nps.gov"]
-            expectedThumbnailHosts = ["nps.gov", "www.nps.gov"]
             expectedPathPrefix = "/jotr/"
         }
         let allowedLicenseHosts: Set<String> = [
@@ -132,7 +152,6 @@ struct OnlineWallpaper: Identifiable, Equatable, Sendable {
               (provider == .cuteStockFootage
                 ? Self.isCuteClipPage(sourceURL)
                 : sourceURL.path.hasPrefix(expectedPathPrefix)),
-              expectedThumbnailHosts.contains(thumbnailHost),
               allowedLicenseHosts.contains(licenseHost) else { return false }
         if provider == .nasaSVS && sourceURL.path.split(separator: "/").last?.allSatisfy(\.isNumber) != true {
             return false

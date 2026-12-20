@@ -23,8 +23,14 @@ private actor FixtureCatalogLoader: OnlineCatalogPageLoading {
 
         let pageNumber = request.cursor == nil ? 1 : 2
         let itemNumber = pageNumber == 1 ? 1 : 2
-        let items = [wallpaper(id: "\(request.source.rawValue)-\(itemNumber)", source: request.source)]
-        return OnlineCatalogPage(items: items, nextCursor: pageNumber == 1 ? "page-2" : nil)
+        let item = wallpaper(id: "\(request.source.rawValue)-\(itemNumber)", source: request.source)
+        if request.query == "thumbnail-origins" {
+            var foreignThumbnail = item
+            foreignThumbnail.thumbnailURL = URL(string: "https://isorepublic.com/thumb.jpg")!
+            let wrongPublisher = wallpaper(id: "wrong-publisher", source: .isoRepublic)
+            return OnlineCatalogPage(items: [foreignThumbnail, wrongPublisher, item], nextCursor: nil)
+        }
+        return OnlineCatalogPage(items: [item], nextCursor: pageNumber == 1 ? "page-2" : nil)
     }
 
     private func wallpaper(id: String, source: OnlineWallpaperSource) -> OnlineWallpaper {
@@ -37,7 +43,7 @@ private actor FixtureCatalogLoader: OnlineCatalogPageLoading {
             licenseName: "CC0",
             licenseURL: URL(string: "https://example.com/license")!,
             modificationNotice: nil,
-            thumbnailURL: URL(string: "https://example.com/thumb.jpg")!,
+            thumbnailURL: URL(string: "https://\(source.thumbnailHosts.sorted().first!)/thumb.jpg")!,
             previewURL: URL(string: "https://example.com/preview.mp4")!,
             downloadRoute: .direct(URL(string: "https://example.com/video.mp4")!),
             fileExtension: "mp4"
@@ -74,6 +80,11 @@ private actor FixtureCatalogLoader: OnlineCatalogPageLoading {
         precondition(browser.query == "current")
         precondition(browser.items.map(\.id) == ["dareful-1"])
         precondition(browser.items.allSatisfy { $0.sourceName == OnlineWallpaperSource.dareful.title })
+
+        browser.search(query: "thumbnail-origins", filter: .source(.dareful))
+        try await waitForSearch(browser)
+        precondition(browser.items.map(\.id) == ["dareful-1"])
+        precondition(browser.items.first?.thumbnailURL.host == "dareful.com")
 
         browser.search(query: "empty-page", filter: .source(.dareful))
         try await waitForSearch(browser)
@@ -115,7 +126,7 @@ private actor FixtureCatalogLoader: OnlineCatalogPageLoading {
         let joshuaPages = NPSOnlineParser.archivePages(in: joshuaIndex, source: .joshuaTreeNPS)
         precondition(joshuaPages.map(\.lastPathComponent) == ["snow-clips.htm", "sunclips.htm"])
 
-        print("PASS: source paging, deduplication, partial errors, retry, incremental results, query cancellation, and NPS clip parsing")
+        print("PASS: source paging, deduplication, partial errors, retry, incremental results, query cancellation, provider thumbnail origins, and NPS clip parsing")
     }
 
     @MainActor

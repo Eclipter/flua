@@ -518,16 +518,26 @@ enum SmokeRunner {
         let thumbnails: [URL]
 
         func load(_ request: OnlineCatalogPageRequest) async throws -> OnlineCatalogPage {
-            guard request.source == .nasaSVS else { return OnlineCatalogPage(items: [], nextCursor: nil) }
+            guard request.source == .nasaSVS,
+                  let template = OnlineCatalog.items.first(where: { $0.sourceName == request.source.title }) else {
+                return OnlineCatalogPage(items: [], nextCursor: nil)
+            }
             let items = (0..<48).map { index in
-                var item = OnlineCatalog.items[index % OnlineCatalog.items.count]
+                var item = template
                 item.id = "scroll-clip-\(index)"
                 item.title = "Sample Clip \(index)"
-                item.thumbnailURL = thumbnails[index % thumbnails.count]
+                item.thumbnailURL = URL(string: "https://svs.gsfc.nasa.gov/fixture/\(index).png")!
                 if index.isMultiple(of: 4) { item.previewUnavailableReason = "Preview unavailable for this clip." }
                 return item
             }
             return OnlineCatalogPage(items: items, nextCursor: nil)
+        }
+
+        func loadThumbnail(for item: OnlineWallpaper) async throws -> Data {
+            let filename = item.thumbnailURL.deletingPathExtension().lastPathComponent
+            guard let index = Int(filename), index >= 0, !thumbnails.isEmpty else { throw URLError(.badURL) }
+            if index == 1 { throw URLError(.cannotDecodeContentData) }
+            return try Data(contentsOf: thumbnails[index % thumbnails.count])
         }
     }
     private static func checkboxValue(_ title: String, named name: String) -> Bool? {

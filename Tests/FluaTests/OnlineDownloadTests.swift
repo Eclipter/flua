@@ -76,12 +76,13 @@ private final class PreviewFileManager: FileManager, @unchecked Sendable {
     }
 }
 
-private enum StubURLMode {
+private enum StubURLMode: Equatable {
     case success
     case failure
     case redirect
     case trustedVimeoRedirect
     case pageRedirect
+    case thumbnailRedirect(URL)
     case stall
 }
 
@@ -134,14 +135,21 @@ private final class StubURLProtocol: URLProtocol {
                                            headerFields: ["Location": target.absoluteString])!
             client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target),
                                 redirectResponse: response)
-        case .success, .failure, .trustedVimeoRedirect, .pageRedirect:
+        case .thumbnailRedirect(let target) where request.url?.host == "nps.gov":
+            let response = HTTPURLResponse(url: request.url!, statusCode: 302, httpVersion: nil,
+                                           headerFields: ["Location": target.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+        case .success, .failure, .trustedVimeoRedirect, .pageRedirect, .thumbnailRedirect:
             let status = Self.statusCode ?? (Self.mode == .failure ? 503 : 200)
             let body = Self.responseData
             let length = Self.contentLength ?? body.count
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
                                            headerFields: ["Content-Length": String(length)])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            if Self.mode == .success { client?.urlProtocol(self, didLoad: body) }
+            switch Self.mode {
+            case .success, .thumbnailRedirect: client?.urlProtocol(self, didLoad: body)
+            default: break
+            }
             client?.urlProtocolDidFinishLoading(self)
         }
     }
@@ -153,17 +161,17 @@ enum OnlineWallpaperItems {
     static let pageURL = URL(string: "https://cutestockfootage.com/stock-footage/11801/white-particles-slowly-falling-black-background/")!
     static let all = [
         OnlineWallpaper(
-            id: "test-video", title: "Test video", sourceName: "Test source",
+            id: "test-video", title: "Test video", sourceName: "NASA SVS",
             sourceURL: URL(string: "https://source.example/item")!, creator: "Test creator",
             licenseName: "CC0", licenseURL: URL(string: "https://source.example/license")!,
-            modificationNotice: nil, thumbnailURL: URL(string: "https://source.example/thumb.jpg")!,
+            modificationNotice: nil, thumbnailURL: URL(string: "https://svs.gsfc.nasa.gov/thumb.jpg")!,
             previewURL: URL(string: "https://source.example/preview.mp4")!,
             downloadRoute: .direct(URL(string: "https://download.example/video.mp4")!), fileExtension: "mp4"),
         OnlineWallpaper(
             id: "cute-stock-footage-test", title: "Test Cute video", sourceName: "Cute Stock Footage",
             sourceURL: pageURL, creator: "Test creator", licenseName: "CC BY 4.0",
             licenseURL: URL(string: "https://creativecommons.org/licenses/by/4.0/")!, modificationNotice: nil,
-            thumbnailURL: URL(string: "https://source.example/thumb.jpg")!,
+            thumbnailURL: URL(string: "https://cutestockfootage.com/thumb.jpg")!,
             previewURL: URL(string: "https://source.example/preview.mp4")!,
             downloadRoute: .cuteStockFootage(pageURL: pageURL, videoID: "501489629"), fileExtension: "mp4")
     ]
@@ -256,6 +264,7 @@ enum OnlineWallpaperItems {
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
+        try await verifyThumbnailTransport(npsItem, configuration: configuration)
         let successful = OnlineWallpaperDownload(configuration: configuration)
         StubURLProtocol.mode = .success
         StubURLProtocol.statusCode = nil
@@ -463,5 +472,46 @@ enum OnlineWallpaperItems {
         await removing.value
         try verifyCleanWorkspace()
         print("PASS: bounded preview creation and cleanup keep the main actor responsive, preserve byte limits and clean up after cancellation")
+    }
+
+    @MainActor
+    private static func verifyThumbnailTransport(_ npsItem: OnlineWallpaper, configuration: URLSessionConfiguration) async throws {
+        var item = npsItem
+        for url in ["https://svs.gsfc.nasa.gov/thumbnail.jpg", "http://nps.gov/thumbnail.jpg"] {
+            item.thumbnailURL = URL(string: url)!
+            StubURLProtocol.requests = []
+            do {
+                _ = try await item.fetchThumbnail(configuration: configuration)
+                fatalError("Requested an invalid thumbnail origin")
+            } catch OnlineWallpaperError.invalidPublishedDownload { }
+            precondition(StubURLProtocol.requests.isEmpty)
+        }
+
+        let initial = URL(string: "https://nps.gov/thumbnail.jpg")!
+        let allowed = URL(string: "https://www.nps.gov/thumbnail.jpg")!
+        item.thumbnailURL = initial
+        StubURLProtocol.mode = .thumbnailRedirect(allowed)
+        StubURLProtocol.requests = []
+        let bytes = try await item.fetchThumbnail(configuration: configuration)
+        precondition(bytes == StubURLProtocol.responseData && StubURLProtocol.requests == [initial, allowed])
+
+        for url in ["https://svs.gsfc.nasa.gov/thumbnail.jpg", "http://www.nps.gov/thumbnail.jpg"] {
+            StubURLProtocol.mode = .thumbnailRedirect(URL(string: url)!)
+            StubURLProtocol.requests = []
+            do {
+                _ = try await item.fetchThumbnail(configuration: configuration)
+                fatalError("Followed a thumbnail redirect outside the publisher HTTPS policy")
+            } catch OnlineWallpaperError.invalidPublishedDownload { }
+            precondition(StubURLProtocol.requests == [initial])
+        }
+
+        StubURLProtocol.mode = .success
+        StubURLProtocol.contentLength = 8_000_001
+        do {
+            _ = try await item.fetchThumbnail(configuration: configuration)
+            fatalError("Accepted an over-limit thumbnail")
+        } catch OnlineWallpaperError.sourcePageTooLarge { }
+        StubURLProtocol.contentLength = nil
+        print("PASS: thumbnail requests and redirects stay within publisher HTTPS hosts and enforce the byte limit")
     }
 }

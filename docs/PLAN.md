@@ -11,10 +11,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 - **4. P2 — Verify native restoration after removal.** Verify OS restoration separately with disposable fixtures. Blocked on the current host: the prior Flua wallpaper provider ran from a deleted build path and has since exited; reliable restoration of that playback has not been established.
 - **5. P2 — Verify native edit refresh after Quit.** Separately verify saved trim and cover settings in real native playback after Quit, using a disposable matching-catalog build and a reliably restorable system baseline. Blocked on the current host: the prior Flua wallpaper provider ran from a deleted build path and has since exited; reliable restoration of that playback has not been established.
 
-## Audit remediation batch (Flua 0.1.8)
-
-- **F12** Validate thumbnail origins before showing catalog cards and fetch images through the bounded HTTPS policy. Test that initial requests and redirects stay within the publisher’s allowed hosts.
-
 ## Real-system validation
 
 Use disposable libraries and matching catalog builds. Follow the [integration and rollback procedure](DEVELOPMENT.md#lock-screen-integration-checks); standalone tests and application smoke do not establish system playback behavior.

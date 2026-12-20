@@ -1,4 +1,5 @@
 import AVKit
+import ImageIO
 import SwiftUI
 
 @MainActor
@@ -96,6 +97,57 @@ final class OnlineDownloadCoordinator: ObservableObject {
             states[item.id] = .cancelling
             task.cancel()
         }
+    }
+}
+
+private struct OnlineCatalogThumbnail: View {
+    private enum Phase {
+        case loading
+        case ready(CGImage)
+        case failed
+    }
+
+    @MainActor private final class State: ObservableObject {
+        @Published var phase = Phase.loading
+    }
+
+    let item: OnlineWallpaper
+    let browser: OnlineCatalogBrowser
+    @StateObject private var state = State()
+
+    var body: some View {
+        Group {
+            switch state.phase {
+            case .ready(let thumbnail):
+                Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+            case .loading:
+                placeholder("arrow.clockwise")
+            case .failed:
+                placeholder("photo")
+            }
+        }
+        .task {
+            if case .ready = state.phase { return }
+            state.phase = .loading
+            do {
+                let data = try await browser.loadThumbnail(for: item)
+                let image = await Self.decode(data)
+                guard !Task.isCancelled else { return }
+                state.phase = image.map(Phase.ready) ?? .failed
+            } catch {
+                if !Task.isCancelled { state.phase = .failed }
+            }
+        }
+    }
+
+    private func placeholder(_ symbol: String) -> some View {
+        Rectangle().fill(Color(nsColor: .quaternarySystemFill))
+            .overlay(Image(systemName: symbol).foregroundStyle(.secondary))
+    }
+
+    @concurrent nonisolated private static func decode(_ data: Data) async -> CGImage? {
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return ImageThumbnail.create(source: source, maxPixelSize: 1024)
     }
 }
 
@@ -236,17 +288,8 @@ struct OnlineDownloadsView: View {
                     }
             } else {
                 OnlinePreviewFrame {
-                    AsyncImage(url: item.thumbnailURL) { phase in
-                        Group {
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Rectangle().fill(Color(nsColor: .quaternarySystemFill))
-                                    .overlay(Image(systemName: phase.error == nil ? "arrow.clockwise" : "photo")
-                                        .foregroundStyle(.secondary))
-                            }
-                        }
-                    }
+                    OnlineCatalogThumbnail(item: item, browser: browser)
+                        .id(item.thumbnailURL)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(alignment: .bottomTrailing) {

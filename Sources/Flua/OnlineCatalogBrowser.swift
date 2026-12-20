@@ -26,6 +26,13 @@ struct OnlineCatalogPage: Sendable {
 
 protocol OnlineCatalogPageLoading: Sendable {
     func load(_ request: OnlineCatalogPageRequest) async throws -> OnlineCatalogPage
+    func loadThumbnail(for item: OnlineWallpaper) async throws -> Data
+}
+
+extension OnlineCatalogPageLoading {
+    func loadThumbnail(for item: OnlineWallpaper) async throws -> Data {
+        try await item.fetchThumbnail()
+    }
 }
 
 private struct OnlineCatalogPageFailure: Error, Sendable {
@@ -81,6 +88,10 @@ final class OnlineCatalogBrowser: ObservableObject {
         requestTask = Task { @MainActor [weak self] in
             await self?.load(requests, generation: currentGeneration)
         }
+    }
+
+    func loadThumbnail(for item: OnlineWallpaper) async throws -> Data {
+        try await loader.loadThumbnail(for: item)
     }
 
     func searchCurrentSelection() {
@@ -147,7 +158,9 @@ final class OnlineCatalogBrowser: ObservableObject {
                     else { cursors.removeValue(forKey: source) }
                     if errors.isEmpty && failedRequests.isEmpty { wasCancelled = false }
                     var knownIDs = Set(items.map(\.id))
-                    for item in page.items where knownIDs.insert(item.id).inserted { items.append(item) }
+                    for item in page.items where item.hasTrustedThumbnail(from: source) && knownIDs.insert(item.id).inserted {
+                        items.append(item)
+                    }
                 case .failure(let failure):
                     guard failure.message != "Cancelled" else { continue }
                     errors[source] = failure.message
