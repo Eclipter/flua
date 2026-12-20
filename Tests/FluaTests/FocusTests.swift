@@ -35,7 +35,7 @@ import AppKit
         let animatedTarget = segmentedPickerTabTarget(selection: String?.some("animated"), choices: optionalChoices)
         precondition(optionalChoices.filter { animatedTarget == $0.1 }.map(\.0) == ["Animated"])
 
-        final class FocusableControl: NSControl {
+        final class FocusableControl: NSView {
             override var canBecomeKeyView: Bool { true }
             override var acceptsFirstResponder: Bool { true }
         }
@@ -52,7 +52,9 @@ import AppKit
         precondition(configuredWindow === window, "Attaching the view must configure its window")
         // Keep a single Tab target until the text-editing checks.
         window.initialFirstResponder = control
-        window.recalculateKeyViewLoop()
+        window.autorecalculatesKeyViewLoop = false
+        content.nextKeyView = control
+        control.nextKeyView = content
         precondition(window.makeFirstResponder(control))
         precondition(window.firstResponder === control)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -60,7 +62,9 @@ import AppKit
         precondition(window.firstResponder is NSWindow, "Window must not have focused controls upon entering")
 
         // 3. Verify keyboard navigation (Tab / selectNextKeyView) focuses the control
+        precondition(content.nextValidKeyView === control, "The fixture must expose a Tab target")
         window.selectNextKeyView(nil)
+        precondition(window.firstResponder === control, "Tab must move focus to the control")
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         precondition(window.firstResponder === control, "Tab must focus the control, got \(String(describing: window.firstResponder))")
 
