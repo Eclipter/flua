@@ -18,7 +18,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 - **F17** Apply fit, speed and dimming drafts by wallpaper ID in a single pass. Test zero, one and several drafts in a large library and check that other fields are preserved.
 - **F18** Move online movie preview file operations off the main actor. Preserve range limits, cancellation and temporary file cleanup. Verify UI responsiveness during slow file operations.
 - **F19** Align the README and contributor guidance on local storage, online discovery and optional update checks. Update FEATURES.md to explain when Stop is disabled and verify the description with an empty display selection.
-- **F20** Publish the catalog once per revision when its watcher reattaches. Preserve the initial publication and playback refresh, and test writes, atomic replacements and failed reattachment.
 
 ## Real-system validation
 

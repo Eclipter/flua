@@ -576,13 +576,21 @@ NSDictionary *FSInspectSettings(id settings) { return FSJSON(settings, @"Wallpap
         if (error) NSLog(@"Flua catalog refresh: %@", error.localizedDescription);
     }];
 }
-- (void)watchCatalog:(NSURL *)url {
-    if (self.catalogWatch) return;
+- (void)publishCatalogAndRefreshPlayback {
+    [self pushCatalog];
+    [self refreshPlayback];
+}
+- (BOOL)watchCatalog:(NSURL *)url {
+    if (self.catalogWatch) return YES;
     int fd = open(url.path.fileSystemRepresentation, O_EVTONLY);
-    __weak FSProvider *host = self;
-    if (fd < 0) return;
+    if (fd < 0) return NO;
     dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
         DISPATCH_VNODE_WRITE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE, dispatch_get_main_queue());
+    if (!source) {
+        close(fd);
+        return NO;
+    }
+    __weak FSProvider *host = self;
     dispatch_source_set_event_handler(source, ^{
         FSProvider *provider = host;
         if (!provider) return;
@@ -590,16 +598,16 @@ NSDictionary *FSInspectSettings(id settings) { return FSJSON(settings, @"Wallpap
         if (flags & (DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE)) {
             dispatch_source_cancel(provider.catalogWatch);
             provider.catalogWatch = nil;
+            // A successful reattachment publishes the replacement using the same file-only grant.
+            if ([provider watchCatalog:url]) return;
         }
-        [provider pushCatalog];
-        [provider refreshPlayback];
-        // Atomic saves replace the inode; watch the new catalog with the same file-only grant.
-        [provider watchCatalog:url];
+        [provider publishCatalogAndRefreshPlayback];
     });
     dispatch_source_set_cancel_handler(source, ^{ close(fd); });
     self.catalogWatch = source;
     dispatch_resume(source);
-    [self pushCatalog];
+    [self publishCatalogAndRefreshPlayback];
+    return YES;
 }
 - (void)refreshCatalog {
     NSURL *url = FSActiveCatalogURL;
@@ -624,8 +632,7 @@ NSDictionary *FSInspectSettings(id settings) { return FSJSON(settings, @"Wallpap
                     NSLog(@"Flua catalog access failed: %@", error.localizedDescription);
                     return;
                 }
-                [self pushCatalog];
-                [self watchCatalog:url];
+                if (![self watchCatalog:url]) [self publishCatalogAndRefreshPlayback];
             });
         }];
     });
@@ -715,7 +722,7 @@ NSDictionary *FSInspectSettings(id settings) { return FSJSON(settings, @"Wallpap
         if (!FSActiveCatalogURL) {
             FSSettingsModel();
             [self refreshCatalog];
-            [self pushCatalog];
+            if (FSActiveCatalogURL && !self.catalogWatch) [self publishCatalogAndRefreshPlayback];
         }
     } @catch (NSException *e) {
         reply(nil, FSError(e.reason));
