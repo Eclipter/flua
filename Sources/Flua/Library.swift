@@ -526,7 +526,6 @@ import UniformTypeIdentifiers
                 activity = "Validated saved wallpaper choices. System playback is disabled for verification."
                 return
             }
-            pendingNativeAssignmentDisplays.subtract(displays)
             // Mirrored playlist choices can still have different independent surfaces.
             let mirrored = playlistMirroring.map { $0 && NativeWallpaperStore.canMirror(assignments) }
                 ?? (resolvedDisplayMode(state.displayMode) == "mirrored" && Set(displays) == Set(connectedIDs))
@@ -535,7 +534,10 @@ import UniformTypeIdentifiers
                 let snapshot = try NativeWallpaperStore.AssignmentSnapshot(assignments)
                 try await Task.detached { try NativeWallpaper.apply(snapshot.assignments(), targeting: displays, mirrored: mirrored, root: root, reloadUnchanged: reloadUnchanged, clearingUnassigned: clearingUnassigned) }.value
                 providerExits.removeAll()
-                if clearingUnassigned { state.nativeCleanupDisplays.subtract(displays) }
+                if clearingUnassigned {
+                    pendingNativeAssignmentDisplays.subtract(displays)
+                    state.nativeCleanupDisplays.subtract(displays)
+                }
                 rememberNativeAssignments(assignments, displays: displays)
                 refreshBatteryPower()
                 offerBatteryPauseTip(after: assignments, surface: surface)

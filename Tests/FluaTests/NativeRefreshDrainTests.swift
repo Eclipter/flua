@@ -80,6 +80,7 @@ extension Bundle { static var module: Bundle { Bundle.main } }
         precondition(item.trimStart == 2 && item.trimEnd == 4 && item.still == 3)
         print("PASS: quit drains queued video trim and cover refresh before exit")
         try await verifyRemovalRefresh(root: root.appendingPathComponent("Removal"))
+        try await verifyApplyKeepsCleanup(root: root.appendingPathComponent("IndependentSurfaces"))
     }
 
     @MainActor static func verifyRemovalRefresh(root: URL) async throws {
@@ -120,7 +121,7 @@ extension Bundle { static var module: Bundle { Bundle.main } }
 
             let targets = (affectsActive ? [affected] : []) + [mirrored ? unrelated : pending]
             let expected = NativeWallpaper.ApplyCall(displays: targets,
-                assignedDisplays: mirrored ? [unrelated] : [], mirrored: mirrored, clearingUnassigned: true)
+                desktopDisplays: mirrored ? [unrelated] : [], lockScreenDisplays: [], mirrored: mirrored, clearingUnassigned: true)
             let calls = NativeWallpaper.takeApplyCalls()
             precondition(calls == [expected], "Unexpected refresh in \(testRoot.lastPathComponent): \(calls), error \(String(describing: library.error))")
             precondition(library.error == nil)
@@ -133,5 +134,53 @@ extension Bundle { static var module: Bundle { Bundle.main } }
             }
         }
         print("PASS: removal refreshes affected and pending displays, ignores unrelated changes or missing media, and preserves the mirrored group")
+    }
+
+    @MainActor static func verifyApplyKeepsCleanup(root: URL) async throws {
+        NativeWallpaper.catalogURL = root.appendingPathComponent("catalog.json")
+        let library = try Library(root: root)
+        library.tick?.invalidate()
+        await library.finishNativeWork()
+
+        let display = "independent-surfaces"
+        library.screens = []
+        library.mirrorDisplays = [(display, "Independent surfaces")]
+        library.selectedDisplayIDs = [display]
+        library.state.displayMode = "perDisplay"
+        library.state.nativePlayback[display] = true
+        library.state.assign("ocean", display: display, surface: .desktop)
+        library.state.assign("aurora", display: display, surface: .lockScreen)
+        precondition(library.state.displays[display]?.surfacesLinked == false)
+
+        let release = NativeWallpaper.pauseNextCleanup()
+        library.remove(library.state.item("aurora")!)
+        library.surface = .desktop
+        library.selection = "ember"
+        library.applySelected()
+
+        let deadline = Date().addingTimeInterval(5)
+        var calls: [NativeWallpaper.ApplyCall] = []
+        while calls.count < 2 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+            calls += NativeWallpaper.takeApplyCalls()
+        }
+        let expected = [false, true].map { clearing in
+            NativeWallpaper.ApplyCall(displays: [display], desktopDisplays: [display], lockScreenDisplays: [],
+                                      mirrored: false, clearingUnassigned: clearing)
+        }
+        precondition(calls == expected, "Expected Desktop Apply followed by Lock Screen cleanup, got \(calls)")
+        let beforeCleanup = try library.disk.load()
+        precondition(library.state.nativeCleanupDisplays == [display] && beforeCleanup.nativeCleanupDisplays == [display],
+                     "The cleanup marker must survive Desktop Apply and remain set while cleanup is in flight")
+        precondition(beforeCleanup.displays[display]?.desktop.wallpaperID == "ember")
+
+        release.signal()
+        await library.finishNativeWork()
+        let afterCleanup = try library.disk.load()
+        precondition(library.error == nil && afterCleanup.nativeCleanupDisplays.isEmpty)
+        precondition(afterCleanup.nativePlayback[display] == true)
+        precondition(afterCleanup.displays[display]?.desktop.wallpaperID == "ember")
+        precondition(afterCleanup.displays[display]?.lockScreen?.wallpaperID == nil)
+        print("PASS: Desktop Apply retains pending Lock Screen cleanup until cleanup succeeds")
     }
 }

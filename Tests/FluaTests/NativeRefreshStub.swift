@@ -27,12 +27,23 @@ enum NativeWallpaper {
 
     struct ApplyCall: Equatable {
         let displays: [String]
-        let assignedDisplays: Set<String>
+        let desktopDisplays: Set<String>
+        let lockScreenDisplays: Set<String>
         let mirrored: Bool
         let clearingUnassigned: Bool
     }
 
     private static var applyCalls: [ApplyCall] = []
+    private static var cleanupRelease: DispatchSemaphore?
+
+    static func pauseNextCleanup() -> DispatchSemaphore {
+        lock.lock()
+        defer { lock.unlock() }
+        let release = DispatchSemaphore(value: 0)
+        cleanupRelease = release
+        return release
+    }
+
     static func takeApplyCalls() -> [ApplyCall] {
         lock.lock()
         defer {
@@ -44,9 +55,14 @@ enum NativeWallpaper {
 
     static func apply(_ assignments: [String: NativeWallpaperStore.Assignment], targeting displays: [String], mirrored: Bool, root: URL, reloadUnchanged: Bool = true, clearingUnassigned: Bool = false) throws {
         lock.lock()
-        defer { lock.unlock() }
-        applyCalls.append(ApplyCall(displays: displays, assignedDisplays: Set(assignments.keys),
-                                    mirrored: mirrored, clearingUnassigned: clearingUnassigned))
+        applyCalls.append(ApplyCall(displays: displays,
+            desktopDisplays: Set(assignments.compactMap { $0.value.desktop == nil ? nil : $0.key }),
+            lockScreenDisplays: Set(assignments.compactMap { $0.value.lockScreen == nil ? nil : $0.key }),
+            mirrored: mirrored, clearingUnassigned: clearingUnassigned))
+        let release = clearingUnassigned ? cleanupRelease : nil
+        if clearingUnassigned { cleanupRelease = nil }
+        lock.unlock()
+        release?.wait()
     }
     static func stop(displays: [String], mirrored: Bool, root: URL) throws -> Bool { true }
     static func remove(root: URL) throws {}

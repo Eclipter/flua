@@ -13,7 +13,6 @@ Keep the audit numbers below when referring to these tasks. Native coordination 
 
 ## Audit remediation batch (Flua 0.1.8)
 
-- **F05** Retain queued Lock Screen cleanup after a Desktop-only Apply. Clear the pending marker after successfully restoring the affected surface and test the sequence with independent surfaces.
 - **F06** Acknowledge native refresh work item by item after success. Retain failures for bounded retries and persist unfinished work or report it at Quit. Test recovery from catalog, assignment and edit failures.
 - **F07** Roll back failed preference saves and apply UI changes only after the save succeeds. Commit Undo Import as a single mutation and keep it available after failure. Test failed saves for blocked tags, Dock visibility and multi-item undo.
 - **F08** Stop accepting imports and package exports during Quit. Wait for active transfers to finish or cancel and clean up before exit. Test that interrupted transfers leave no uncommitted copies or staging files.
